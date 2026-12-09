@@ -3,6 +3,7 @@ import type { ConfigService } from '@nestjs/config';
 const maximumPresignedUrlTtlSeconds = 604_800;
 const minimumPresignedUrlTtlSeconds = 1;
 const r2HostnameSuffix = '.r2.cloudflarestorage.com';
+const defaultPlaybackUrlTtlSeconds = 21_600;
 
 export interface R2Config {
   accountId: string;
@@ -11,6 +12,7 @@ export interface R2Config {
   bucket: string;
   endpoint: string;
   presignedUrlTtlSeconds: number;
+  playbackUrlTtlSeconds: number;
 }
 
 export const R2_CONFIG = Symbol('R2_CONFIG');
@@ -59,7 +61,7 @@ function parseEndpoint(value: string, accountId: string): string {
   return endpoint.origin;
 }
 
-function parsePresignedUrlTtl(value: string): number {
+function parsePresignedUrlTtl(value: string, name: string): number {
   const ttlSeconds = Number(value);
 
   if (
@@ -68,11 +70,19 @@ function parsePresignedUrlTtl(value: string): number {
     ttlSeconds > maximumPresignedUrlTtlSeconds
   ) {
     throw new Error(
-      `R2_PRESIGNED_URL_TTL_SECONDS phải là số nguyên từ ${minimumPresignedUrlTtlSeconds} đến ${maximumPresignedUrlTtlSeconds}.`,
+      `${name} phải là số nguyên từ ${minimumPresignedUrlTtlSeconds} đến ${maximumPresignedUrlTtlSeconds}.`,
     );
   }
 
   return ttlSeconds;
+}
+
+function readPlaybackUrlTtl(configService: ConfigService): number {
+  const value = configService.get<unknown>('R2_PLAYBACK_URL_TTL_SECONDS');
+
+  return typeof value === 'string' && value.trim() !== ''
+    ? parsePresignedUrlTtl(value.trim(), 'R2_PLAYBACK_URL_TTL_SECONDS')
+    : defaultPlaybackUrlTtlSeconds;
 }
 
 export function loadR2Config(configService: ConfigService): R2Config {
@@ -87,6 +97,8 @@ export function loadR2Config(configService: ConfigService): R2Config {
     endpoint,
     presignedUrlTtlSeconds: parsePresignedUrlTtl(
       readRequiredValue(configService, 'R2_PRESIGNED_URL_TTL_SECONDS'),
+      'R2_PRESIGNED_URL_TTL_SECONDS',
     ),
+    playbackUrlTtlSeconds: readPlaybackUrlTtl(configService),
   };
 }

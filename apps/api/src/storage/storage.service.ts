@@ -1,4 +1,19 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  DeleteObjectCommand,
+  GetBucketCorsCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListPartsCommand,
+  PutBucketCorsCommand,
+  PutObjectCommand,
+  S3Client,
+  S3ServiceException,
+  UploadPartCommand,
+  type CORSRule,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable } from '@nestjs/common';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -23,6 +38,25 @@ export interface PresignedUrlResult {
   expiresIn: number;
 }
 
+export interface StoredPart {
+  partNumber: number;
+  sizeBytes: number;
+  etag: string;
+}
+
+function isMissingObjectError(error: unknown): boolean {
+  return (
+    error instanceof S3ServiceException &&
+    (error.name === 'NotFound' ||
+      error.name === 'NoSuchKey' ||
+      error.$metadata.httpStatusCode === 404)
+  );
+}
+
+function isMissingCorsError(error: unknown): boolean {
+  return error instanceof S3ServiceException && error.name === 'NoSuchCORSConfiguration';
+}
+
 @Injectable()
 export class StorageService {
   private readonly client: S3Client;
@@ -35,6 +69,9 @@ export class StorageService {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
       },
+      // SDK mặc định gắn checksum CRC32 của body rỗng vào URL ký; browser PUT phần thật lên R2 sẽ bị từ chối.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
     });
   }
 
@@ -55,6 +92,12 @@ export class StorageService {
     });
 
     return this.sign(command);
+  }
+
+  // URL xem gắn vào thẻ <video>/<img> dùng suốt phiên làm việc nên có thời hạn dài hơn URL tải lên.
+  async createPresignedContentUrl(objectKey: string): Promise<string> {
+    const command = new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey });
+    return getSignedUrl(this.client, command, { expiresIn: this.config.playbackUrlTtlSeconds });
   }
 
   async downloadObjectToFile(objectKey: string, filePath: string): Promise<void> {
@@ -89,6 +132,146 @@ export class StorageService {
     } finally {
       body.destroy();
     }
+  }
+
+  async createMultipartUpload(objectKey: string, contentType: string): Promise<string> {
+    const response = await this.client.send(
+      new CreateMultipartUploadCommand({
+        Bucket: this.config.bucket,
+        Key: objectKey,
+        ContentType: contentType,
+      }),
+    );
+
+    if (!response.UploadId) {
+      throw new Error('R2 không trả về UploadId cho multipart upload.');
+    }
+
+    return response.UploadId;
+  }
+
+  async createPresignedUploadPartUrl(
+    objectKey: string,
+    uploadId: string,
+    partNumber: number,
+  ): Promise<PresignedUrlResult> {
+    const expiresIn = this.config.presignedUrlTtlSeconds;
+    const command = new UploadPartCommand({
+      Bucket: this.config.bucket,
+      Key: objectKey,
+      UploadId: uploadId,
+      PartNumber: partNumber,
+    });
+    const url = await getSignedUrl(this.client, command, { expiresIn });
+
+    return { url, expiresIn };
+  }
+
+  async listParts(objectKey: string, uploadId: string): Promise<StoredPart[]> {
+    const parts: StoredPart[] = [];
+    let partNumberMarker: string | undefined;
+
+    do {
+      const response = await this.client.send(
+        new ListPartsCommand({
+          Bucket: this.config.bucket,
+          Key: objectKey,
+          UploadId: uploadId,
+          PartNumberMarker: partNumberMarker,
+        }),
+      );
+
+      for (const part of response.Parts ?? []) {
+        if (part.PartNumber !== undefined && part.Size !== undefined && part.ETag) {
+          parts.push({ partNumber: part.PartNumber, sizeBytes: part.Size, etag: part.ETag });
+        }
+      }
+
+      partNumberMarker = response.IsTruncated ? response.NextPartNumberMarker : undefined;
+    } while (partNumberMarker);
+
+    return parts;
+  }
+
+  async completeMultipartUpload(
+    objectKey: string,
+    uploadId: string,
+    parts: StoredPart[],
+  ): Promise<void> {
+    await this.client.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: this.config.bucket,
+        Key: objectKey,
+        UploadId: uploadId,
+        MultipartUpload: {
+          Parts: [...parts]
+            .sort((left, right) => left.partNumber - right.partNumber)
+            .map((part) => ({ PartNumber: part.partNumber, ETag: part.etag })),
+        },
+      }),
+    );
+  }
+
+  async abortMultipartUpload(objectKey: string, uploadId: string): Promise<void> {
+    try {
+      await this.client.send(
+        new AbortMultipartUploadCommand({
+          Bucket: this.config.bucket,
+          Key: objectKey,
+          UploadId: uploadId,
+        }),
+      );
+    } catch (error) {
+      // Phiên đã bị hủy hoặc R2 đã tự dọn thì coi như hủy xong.
+      if (!(error instanceof S3ServiceException && error.name === 'NoSuchUpload')) {
+        throw error;
+      }
+    }
+  }
+
+  async getObjectSize(objectKey: string): Promise<number | null> {
+    try {
+      const response = await this.client.send(
+        new HeadObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
+      );
+
+      return response.ContentLength ?? null;
+    } catch (error) {
+      if (isMissingObjectError(error)) {
+        return null;
+      }
+
+      throw error;
+    }
+  }
+
+  async deleteObject(objectKey: string): Promise<void> {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: objectKey }));
+  }
+
+  async getBucketCorsRules(): Promise<CORSRule[]> {
+    try {
+      const response = await this.client.send(
+        new GetBucketCorsCommand({ Bucket: this.config.bucket }),
+      );
+
+      return response.CORSRules ?? [];
+    } catch (error) {
+      if (isMissingCorsError(error)) {
+        return [];
+      }
+
+      throw error;
+    }
+  }
+
+  async putBucketCorsRules(rules: CORSRule[]): Promise<void> {
+    await this.client.send(
+      new PutBucketCorsCommand({
+        Bucket: this.config.bucket,
+        CORSConfiguration: { CORSRules: rules },
+      }),
+    );
   }
 
   private async sign(

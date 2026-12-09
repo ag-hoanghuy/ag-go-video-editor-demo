@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { join } from 'node:path';
 import { AssetsModule } from './assets/assets.module';
+import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { RendersModule } from './renders/renders.module';
 
@@ -11,6 +12,7 @@ import { RendersModule } from './renders/renders.module';
       envFilePath: join(__dirname, '../../../.env'),
       isGlobal: true,
     }),
+    DatabaseModule,
     HealthModule,
     AssetsModule,
     RendersModule,

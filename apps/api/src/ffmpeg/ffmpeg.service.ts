@@ -12,7 +12,24 @@ interface TrimVideoOptions {
   end: number;
 }
 
+export interface MediaProbeResult {
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
+  videoCodec: string | null;
+}
+
+interface FfprobeOutput {
+  format?: { duration?: string };
+  streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number }>;
+}
+
 const maximumProcessOutputLength = 64 * 1024;
+
+function parsePositiveNumber(value: unknown): number | null {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
 
 function appendProcessOutput(currentOutput: string, chunk: Buffer): string {
   return `${currentOutput}${chunk.toString('utf8')}`.slice(-maximumProcessOutputLength);
@@ -41,6 +58,28 @@ export class FfmpegService {
     }
 
     return duration;
+  }
+
+  // input có thể là URL ký tạm: ffprobe chỉ đọc phần header bằng HTTP range, không tải cả file.
+  async probeMedia(input: string): Promise<MediaProbeResult> {
+    const result = await this.runProcess('ffprobe', [
+      '-v',
+      'error',
+      '-print_format',
+      'json',
+      '-show_format',
+      '-show_streams',
+      input,
+    ]);
+    const output = JSON.parse(result.stdout) as FfprobeOutput;
+    const videoStream = output.streams?.find((stream) => stream.codec_type === 'video');
+
+    return {
+      durationSeconds: parsePositiveNumber(output.format?.duration),
+      width: parsePositiveNumber(videoStream?.width),
+      height: parsePositiveNumber(videoStream?.height),
+      videoCodec: videoStream?.codec_name ?? null,
+    };
   }
 
   async trimVideo(options: TrimVideoOptions): Promise<void> {

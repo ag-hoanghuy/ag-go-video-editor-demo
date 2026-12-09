@@ -259,6 +259,8 @@ export class FilmstripFrameManager {
   private getVideo(): HTMLVideoElement {
     if (!this.video) {
       this.video = document.createElement('video');
+      // Video nạp từ R2 cần CORS thì canvas mới xuất được khung hình.
+      this.video.crossOrigin = 'anonymous';
       this.video.preload = 'auto';
       this.video.muted = true;
       this.video.playsInline = true;

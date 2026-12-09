@@ -15,24 +15,37 @@ import {
 } from '@dnd-kit/core';
 import { arrayMove } from '@dnd-kit/sortable';
 import type { ChangeEvent, RefObject } from 'react';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { EditorDragOverlay } from './editor-drag-overlay';
 import { EditorTimeline } from './editor-timeline';
 import { MediaLibrary } from './media-library';
+import type { AssetResponse } from '@ag-go-video-editor/shared';
 import { useFilmstripFrameManager } from '../hooks/use-filmstrip-frame-manager';
+import { useMediaUploads } from '../hooks/use-media-uploads';
 import {
   useLocalVideoPreview,
   type LocalVideoPreviewTarget,
   type PreviewControlMode,
   type PreviewPlayerIndex,
 } from '../hooks/use-local-video-preview';
+import { deleteAsset, listAssets } from '../lib/assets-api';
 import { readEditorDragData, timelineTrackDndId, type EditorDragData } from '../lib/editor-dnd';
 import {
+  createLibraryMediaItem,
   createLocalVideoThumbnail,
   formatMediaDuration,
   getLocalMediaErrorMessage,
+  getMediaContentType,
+  getMediaKind,
   isAbortError,
-  isMp4File,
   readLocalVideoDuration,
   type LocalMediaItem,
 } from '../lib/local-media';
@@ -71,7 +84,10 @@ interface EditorState {
 }
 
 type MediaItemChanges = Partial<
-  Pick<LocalMediaItem, 'duration' | 'thumbnailUrl' | 'status' | 'errorMessage'>
+  Pick<
+    LocalMediaItem,
+    'duration' | 'thumbnailUrl' | 'status' | 'errorMessage' | 'assetId' | 'upload'
+  >
 >;
 
 type EditorAction =
@@ -79,6 +95,7 @@ type EditorAction =
   | { type: 'update-media'; id: string; changes: MediaItemChanges }
   | { type: 'select-media'; id: string }
   | { type: 'remove-media'; id: string }
+  | { type: 'remove-upload-placeholder'; id: string }
   | { type: 'add-timeline-clip'; clip: TimelineClip; insertionIndex: number }
   | { type: 'reorder-timeline-clips'; clips: TimelineClip[] }
   | { type: 'select-timeline-clip'; clip: TimelineClip }
@@ -102,6 +119,9 @@ type EditorAction =
   | { type: 'cancel-timeline-trim' }
   | { type: 'undo-timeline-edit' }
   | { type: 'redo-timeline-edit' };
+
+const unplayableMovMessage =
+  'Trình duyệt không phát được video MOV này (có thể do mã hóa HEVC). Tệp vẫn được tải lên.';
 
 interface ManagedMediaResource {
   objectUrl: string;
@@ -174,6 +194,13 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
         timelineHistory: clearTimelineHistory(state.timelineHistory),
       };
     }
+    case 'remove-upload-placeholder':
+      // Mục tải dở từ máy chủ chưa từng lên timeline nên không cần xóa lịch sử undo.
+      return {
+        ...state,
+        mediaItems: state.mediaItems.filter((item) => item.id !== action.id),
+        activeMediaId: state.activeMediaId === action.id ? null : state.activeMediaId,
+      };
     case 'add-timeline-clip': {
       const timelineHistory = commitTimelineEdit(state.timelineHistory, {
         clips: insertTimelineClip(
@@ -430,7 +457,7 @@ function TopBar() {
         </span>
         <div>
           <strong>Trình chỉnh sửa video</strong>
-          <span>Không gian làm việc cục bộ</span>
+          <span>Thư viện lưu trên máy chủ</span>
         </div>
       </div>
 
@@ -440,7 +467,7 @@ function TopBar() {
 
       <div className="local-mode-badge">
         <span aria-hidden="true">●</span>
-        Chỉ lưu trong trình duyệt
+        Dòng thời gian chưa được lưu
       </div>
     </header>
   );
@@ -487,15 +514,16 @@ function PreviewWorkspace({
   target,
 }: PreviewWorkspaceProps) {
   const showLibraryControls = Boolean(media && !isPlaying && target?.mode === 'library');
-  const firstPlayerIsActive = Boolean(media && activePlayerIndex === 0);
-  const secondPlayerIsActive = Boolean(media && activePlayerIndex === 1);
+  const isVideoMedia = media?.kind === 'video';
+  const firstPlayerIsActive = isVideoMedia && activePlayerIndex === 0;
+  const secondPlayerIsActive = isVideoMedia && activePlayerIndex === 1;
 
   return (
     <section className="preview-workspace" aria-label="Khu vực xem trước">
       <div className="preview-toolbar">
         <div>
           <span className="panel-kicker">Xem trước</span>
-          <strong>{media?.file.name ?? 'Chưa chọn video'}</strong>
+          <strong>{media?.name ?? 'Chưa chọn phương tiện'}</strong>
         </div>
         <span className="preview-duration">{formatMediaDuration(media?.duration ?? null)}</span>
       </div>
@@ -525,13 +553,17 @@ function PreviewWorkspace({
         >
           Trình duyệt của bạn không hỗ trợ phát video.
         </video>
+        {media?.kind === 'image' ? (
+          // eslint-disable-next-line @next/next/no-img-element -- ảnh từ blob/R2 qua redirect, next/image không tối ưu được.
+          <img className="local-image-preview" src={media.objectUrl} alt={media.name} />
+        ) : null}
         {!media ? (
           <div className="preview-empty">
             <span className="preview-empty-icon" aria-hidden="true">
               ▶
             </span>
-            <strong>Chọn video để xem trước</strong>
-            <p>Video được phát trực tiếp từ file cục bộ trong trình duyệt.</p>
+            <strong>Chọn phương tiện để xem trước</strong>
+            <p>Chọn video hoặc ảnh trong thư viện để xem trước.</p>
           </div>
         ) : null}
       </div>
@@ -544,7 +576,9 @@ function PreviewWorkspace({
                 ? 'Đang phát dòng thời gian'
                 : target?.mode === 'timeline'
                   ? 'Đang xem theo vị trí dòng thời gian'
-                  : 'Đang xem video cục bộ'
+                  : isVideoMedia
+                    ? 'Đang xem video trong thư viện'
+                    : 'Đang xem ảnh trong thư viện'
               : 'Không có phương tiện đang chọn')}
         </span>
         <span>16:9</span>
@@ -587,6 +621,49 @@ export function LocalVideoEditor() {
       activationConstraint: { distance: 6 },
     }),
   );
+
+  const releaseMediaResource = (id: string) => {
+    filmstripFrameManager.removeMedia(id);
+    const resource = resourcesRef.current.get(id);
+
+    if (resource) {
+      resource.abortController.abort();
+      URL.revokeObjectURL(resource.objectUrl);
+
+      if (resource.thumbnailUrl) {
+        URL.revokeObjectURL(resource.thumbnailUrl);
+      }
+
+      resourcesRef.current.delete(id);
+    }
+
+    processingQueueRef.current = processingQueueRef.current.filter((item) => item.id !== id);
+  };
+
+  const { enqueueUpload, pauseUpload, discardUpload } = useMediaUploads({
+    onSessionCreated: (mediaId, assetId) => {
+      // Chọn lại tệp đang tải dở: phiên cũ được dùng tiếp nên bỏ mục giữ chỗ nạp từ máy chủ.
+      if (assetId !== mediaId) {
+        releaseMediaResource(assetId);
+        dispatch({ type: 'remove-upload-placeholder', id: assetId });
+      }
+
+      dispatch({ type: 'update-media', id: mediaId, changes: { assetId } });
+    },
+    onUploadChange: (mediaId, upload) => {
+      dispatch({ type: 'update-media', id: mediaId, changes: { upload } });
+    },
+    onUploadCompleted: (mediaId, asset: AssetResponse) => {
+      dispatch({
+        type: 'update-media',
+        id: mediaId,
+        changes: {
+          assetId: asset.id,
+          upload: { status: 'uploaded', progress: 100, errorMessage: null },
+        },
+      });
+    },
+  });
 
   useEffect(() => {
     const resources = resourcesRef.current;
@@ -677,7 +754,13 @@ export function LocalVideoEditor() {
               dispatch({
                 type: 'update-media',
                 id: item.id,
-                changes: { status: 'error', errorMessage: getLocalMediaErrorMessage(error) },
+                changes: {
+                  status: 'error',
+                  errorMessage:
+                    item.file && item.contentType === 'video/quicktime'
+                      ? unplayableMovMessage
+                      : getLocalMediaErrorMessage(error),
+                },
               });
             }
           }
@@ -692,6 +775,50 @@ export function LocalVideoEditor() {
     })();
   };
 
+  const addLibraryAssets = useEffectEvent((assets: AssetResponse[]) => {
+    const items = assets.map((asset) => {
+      const item = createLibraryMediaItem(asset);
+
+      resourcesRef.current.set(item.id, {
+        objectUrl: item.objectUrl,
+        thumbnailUrl: null,
+        abortController: new AbortController(),
+      });
+
+      return item;
+    });
+
+    if (items.length === 0) {
+      return;
+    }
+
+    dispatch({ type: 'add-media', items });
+    processingQueueRef.current.push(
+      ...items.filter((item) => item.kind === 'video' && item.status === 'processing'),
+    );
+    processMediaQueue();
+  });
+
+  const showLibraryLoadError = useEffectEvent(() => {
+    setLibraryMessage(
+      'Không tải được thư viện từ máy chủ. Tệp mới vẫn xem được trong trình duyệt nhưng có thể chưa tải lên được.',
+    );
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    listAssets(controller.signal)
+      .then(({ assets }) => addLibraryAssets(assets))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && !isAbortError(error)) {
+          showLibraryLoadError();
+        }
+      });
+
+    return () => controller.abort();
+  }, []);
+
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
@@ -700,17 +827,23 @@ export function LocalVideoEditor() {
       return;
     }
 
-    const validFiles = selectedFiles.filter(isMp4File);
-    const invalidFileCount = selectedFiles.length - validFiles.length;
+    const acceptedFiles = selectedFiles.flatMap((file) => {
+      const contentType = getMediaContentType(file);
+      return contentType ? [{ file, contentType }] : [];
+    });
+    const invalidFileCount = selectedFiles.length - acceptedFiles.length;
 
-    if (validFiles.length === 0) {
-      setLibraryMessage(`Không có tệp MP4 hợp lệ. Đã bỏ qua ${invalidFileCount} tệp.`);
+    if (acceptedFiles.length === 0) {
+      setLibraryMessage(
+        `Không có tệp video MP4/MOV hoặc ảnh JPG/PNG/WebP hợp lệ. Đã bỏ qua ${invalidFileCount} tệp.`,
+      );
       return;
     }
 
-    const items = validFiles.map<LocalMediaItem>((file) => {
+    const items = acceptedFiles.map<LocalMediaItem>(({ file, contentType }) => {
       const id = crypto.randomUUID();
       const objectUrl = URL.createObjectURL(file);
+      const kind = getMediaKind(contentType);
 
       resourcesRef.current.set(id, {
         objectUrl,
@@ -720,20 +853,32 @@ export function LocalVideoEditor() {
 
       return {
         id,
+        kind,
+        name: file.name,
+        size: file.size,
+        contentType,
         file,
         objectUrl,
         duration: null,
-        thumbnailUrl: null,
-        status: 'processing',
+        thumbnailUrl: kind === 'image' ? objectUrl : null,
+        status: kind === 'image' ? 'ready' : 'processing',
         errorMessage: null,
+        assetId: null,
+        upload: { status: 'queued', progress: 0, errorMessage: null },
       };
     });
 
     dispatch({ type: 'add-media', items });
-    processingQueueRef.current.push(...items);
+    processingQueueRef.current.push(...items.filter((item) => item.kind === 'video'));
     processMediaQueue();
 
-    const acceptedMessage = `Đã thêm ${items.length} video vào thư viện cục bộ.`;
+    for (const item of items) {
+      if (item.file) {
+        enqueueUpload({ mediaId: item.id, file: item.file, contentType: item.contentType });
+      }
+    }
+
+    const acceptedMessage = `Đã thêm ${items.length} tệp vào thư viện, đang tải lên máy chủ.`;
     setLibraryMessage(
       invalidFileCount > 0
         ? `${acceptedMessage} Đã bỏ qua ${invalidFileCount} tệp không hợp lệ.`
@@ -741,31 +886,51 @@ export function LocalVideoEditor() {
     );
   };
 
-  const handleRemove = (id: string) => {
+  const handleRemove = async (id: string) => {
+    const item = editorState.mediaItems.find((mediaItem) => mediaItem.id === id);
+
+    if (!item) {
+      return;
+    }
+
     if (timelineClips.some((clip) => clip.mediaId === id)) {
       setLibraryMessage('Video này đang được sử dụng trong dòng thời gian.');
       return;
     }
 
-    pauseTimelinePlayback();
-    setPlaybackError(null);
-    filmstripFrameManager.removeMedia(id);
-    const resource = resourcesRef.current.get(id);
+    discardUpload(id);
 
-    if (resource) {
-      resource.abortController.abort();
-      URL.revokeObjectURL(resource.objectUrl);
+    if (item.assetId) {
+      try {
+        await deleteAsset(item.assetId);
+      } catch (error) {
+        setLibraryMessage(getLocalMediaErrorMessage(error));
 
-      if (resource.thumbnailUrl) {
-        URL.revokeObjectURL(resource.thumbnailUrl);
+        if (item.file && ['queued', 'uploading', 'finalizing'].includes(item.upload.status)) {
+          dispatch({
+            type: 'update-media',
+            id,
+            changes: { upload: { ...item.upload, status: 'paused' } },
+          });
+        }
+
+        return;
       }
-
-      resourcesRef.current.delete(id);
     }
 
-    processingQueueRef.current = processingQueueRef.current.filter((item) => item.id !== id);
+    pauseTimelinePlayback();
+    setPlaybackError(null);
+    releaseMediaResource(id);
     dispatch({ type: 'remove-media', id });
     setLibraryMessage(null);
+  };
+
+  const handleResumeUpload = (id: string) => {
+    const item = editorState.mediaItems.find((mediaItem) => mediaItem.id === id);
+
+    if (item?.file) {
+      enqueueUpload({ mediaId: item.id, file: item.file, contentType: item.contentType });
+    }
   };
 
   const clearDragState = () => {
@@ -903,7 +1068,7 @@ export function LocalVideoEditor() {
     editorState.mediaItems.find((item) => item.id === timelinePosition?.clip.mediaId) ?? null;
   const previewMedia = previewControlMode === 'timeline' ? timelineMedia : libraryMedia;
   const previewTarget = useMemo<LocalVideoPreviewTarget | null>(() => {
-    if (!previewMedia) {
+    if (!previewMedia || previewMedia.kind === 'image') {
       return null;
     }
 
@@ -1160,7 +1325,9 @@ export function LocalVideoEditor() {
               fileInputRef={fileInputRef}
               onImport={handleImport}
               onSelect={handleLibrarySelect}
-              onRemove={handleRemove}
+              onRemove={(id) => void handleRemove(id)}
+              onPauseUpload={pauseUpload}
+              onResumeUpload={handleResumeUpload}
             />
             <PreviewWorkspace
               activePlayerIndex={activePlayerIndex}

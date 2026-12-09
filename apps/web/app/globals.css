@@ -526,6 +526,46 @@ video:focus-visible {
   color: #ff8b95;
 }
 
+.media-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+
+.media-upload-progress {
+  height: 4px;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #33353d;
+}
+
+.media-upload-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #62e6d3;
+  transition: width 180ms ease;
+}
+
+.media-upload-action {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid #3b3e47;
+  border-radius: 5px;
+  background: transparent;
+  color: #c9cbd2;
+  cursor: pointer;
+  font-size: 0.6rem;
+  line-height: 1.3;
+}
+
+.media-upload-action:hover {
+  border-color: #62e6d3;
+  color: #f4f4f5;
+}
+
 .media-library-empty {
   display: flex;
   min-height: 0;
@@ -645,6 +685,16 @@ video:focus-visible {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
+}
+
+.local-image-preview {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #050506;
+  object-fit: contain;
 }
 
 .preview-empty {

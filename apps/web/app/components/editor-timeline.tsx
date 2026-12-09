@@ -86,7 +86,7 @@ function TimelineClipVisual({
         scrollRoot={scrollRoot}
       />
       <div className="timeline-clip-copy">
-        <strong>{media.file.name}</strong>
+        <strong>{media.name}</strong>
         <span>{formatMediaDuration(getTimelineClipDuration(clip))}</span>
       </div>
     </div>
@@ -133,7 +133,7 @@ function SortableTimelineClip({
       ref={setNodeRef}
       className={`timeline-clip${isSelected ? ' timeline-clip-selected-container' : ''}${isDragging ? ' timeline-clip-dragging' : ''}`}
       style={style}
-      aria-label={`${media.file.name}, ${formatMediaDuration(getTimelineClipDuration(clip))}`}
+      aria-label={`${media.name}, ${formatMediaDuration(getTimelineClipDuration(clip))}`}
       onClick={() => onSelect(clip)}
       {...attributes}
       {...listeners}

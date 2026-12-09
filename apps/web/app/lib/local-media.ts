@@ -1,14 +1,43 @@
+import type { AssetContentType, AssetKind, AssetResponse } from '@ag-go-video-editor/shared';
+
 export type LocalMediaStatus = 'processing' | 'ready' | 'error';
+export type MediaUploadStatus =
+  'queued' | 'uploading' | 'finalizing' | 'uploaded' | 'paused' | 'failed' | 'interrupted';
+
+export interface MediaUploadState {
+  status: MediaUploadStatus;
+  progress: number;
+  errorMessage: string | null;
+}
 
 export interface LocalMediaItem {
   id: string;
-  file: File;
+  kind: AssetKind;
+  name: string;
+  size: number;
+  contentType: AssetContentType;
+  // null khi mục được nạp lại từ máy chủ: trình duyệt không còn giữ tệp gốc.
+  file: File | null;
   objectUrl: string;
   duration: number | null;
   thumbnailUrl: string | null;
   status: LocalMediaStatus;
   errorMessage: string | null;
+  assetId: string | null;
+  upload: MediaUploadState;
 }
+
+const mediaContentTypesByExtension: Record<string, AssetContentType> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+export const mediaFileAccept =
+  'video/mp4,video/quicktime,image/jpeg,image/png,image/webp,.mp4,.mov,.jpg,.jpeg,.png,.webp';
 
 const thumbnailWidth = 320;
 const thumbnailQuality = 0.82;
@@ -90,8 +119,44 @@ function canvasToBlob(canvas: HTMLCanvasElement, signal: AbortSignal): Promise<B
   });
 }
 
-export function isMp4File(file: File): boolean {
-  return file.name.toLowerCase().endsWith('.mp4') && file.type === 'video/mp4';
+export function getMediaContentType(file: File): AssetContentType | null {
+  const extension = file.name.split('.').at(-1)?.toLowerCase() ?? '';
+  const contentType = mediaContentTypesByExtension[extension] ?? null;
+
+  // Một số hệ điều hành để trống file.type; khi có thì phải khớp với đuôi tệp.
+  return contentType && (file.type === '' || file.type === contentType) ? contentType : null;
+}
+
+const interruptedUploadMessage = 'Tải lên chưa xong. Chọn lại đúng tệp này để tải tiếp.';
+const failedUploadMessage = 'Tệp tải lên không hợp lệ. Hãy xóa và tải lại.';
+
+export function createLibraryMediaItem(asset: AssetResponse): LocalMediaItem {
+  const contentUrl = asset.contentUrl ?? '';
+  const isReady = asset.status === 'ready' && contentUrl !== '';
+
+  return {
+    id: asset.id,
+    kind: asset.kind,
+    name: asset.filename,
+    size: asset.sizeBytes,
+    contentType: asset.contentType,
+    file: null,
+    objectUrl: contentUrl,
+    duration: asset.durationSeconds,
+    thumbnailUrl: isReady && asset.kind === 'image' ? contentUrl : null,
+    status: isReady ? (asset.kind === 'image' ? 'ready' : 'processing') : 'error',
+    errorMessage: null,
+    assetId: asset.id,
+    upload: isReady
+      ? { status: 'uploaded', progress: 100, errorMessage: null }
+      : asset.status === 'uploading'
+        ? { status: 'interrupted', progress: 0, errorMessage: interruptedUploadMessage }
+        : { status: 'failed', progress: 0, errorMessage: failedUploadMessage },
+  };
+}
+
+export function getMediaKind(contentType: AssetContentType): AssetKind {
+  return contentType.startsWith('image/') ? 'image' : 'video';
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -109,6 +174,7 @@ export async function readLocalVideoDuration(
   throwIfAborted(signal);
 
   const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
   video.preload = 'metadata';
   video.muted = true;
   video.playsInline = true;
@@ -143,6 +209,7 @@ export async function createLocalVideoThumbnail(
   throwIfAborted(signal);
 
   const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
   video.preload = 'metadata';
   video.muted = true;
   video.playsInline = true;

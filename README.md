@@ -70,19 +70,24 @@ FFmpeg build phải hỗ trợ encoder H.264 `libx264` và AAC.
 Sao chép `.env.example` thành `.env`, sau đó thay các giá trị mẫu R2 bằng thông tin từ Cloudflare.
 Không commit file `.env` hoặc credential thật.
 
-| Biến                           | Phạm vi            | Mô tả                                                        |
-| ------------------------------ | ------------------ | ------------------------------------------------------------ |
-| `NEXT_PUBLIC_API_URL`          | Web build          | URL API công khai mà browser truy cập                        |
-| `WEB_PORT`                     | Docker Compose     | Port host publish cho web, mặc định `3000`                   |
-| `PORT`                         | API chạy trực tiếp | Port API khi chạy ngoài Docker, mặc định `3001`              |
-| `API_PORT`                     | Docker Compose     | Port host publish cho API, mặc định `3001`                   |
-| `WEB_URL`                      | API runtime        | Origin frontend chính xác được API cho phép qua CORS         |
-| `R2_ACCOUNT_ID`                | API runtime        | Cloudflare account ID gồm 32 ký tự hex                       |
-| `R2_ACCESS_KEY_ID`             | API runtime        | Access Key ID của R2 API token                               |
-| `R2_SECRET_ACCESS_KEY`         | API runtime        | Secret Access Key của R2 API token                           |
-| `R2_BUCKET`                    | API runtime        | Tên bucket lưu object                                        |
-| `R2_ENDPOINT`                  | API runtime        | S3 API endpoint của account                                  |
-| `R2_PRESIGNED_URL_TTL_SECONDS` | API runtime        | Thời gian hiệu lực URL, từ 1 đến 604800 giây, mặc định `900` |
+| Biến                              | Phạm vi            | Mô tả                                                             |
+| --------------------------------- | ------------------ | ----------------------------------------------------------------- |
+| `NEXT_PUBLIC_API_URL`             | Web build          | URL API công khai mà browser truy cập                             |
+| `WEB_PORT`                        | Docker Compose     | Port host publish cho web, mặc định `3000`                        |
+| `PORT`                            | API chạy trực tiếp | Port API khi chạy ngoài Docker, mặc định `3001`                   |
+| `API_PORT`                        | Docker Compose     | Port host publish cho API, mặc định `3001`                        |
+| `WEB_URL`                         | API runtime        | Origin frontend chính xác được API cho phép qua CORS              |
+| `R2_ACCOUNT_ID`                   | API runtime        | Cloudflare account ID gồm 32 ký tự hex                            |
+| `R2_ACCESS_KEY_ID`                | API runtime        | Access Key ID của R2 API token                                    |
+| `R2_SECRET_ACCESS_KEY`            | API runtime        | Secret Access Key của R2 API token                                |
+| `R2_BUCKET`                       | API runtime        | Tên bucket lưu object                                             |
+| `R2_ENDPOINT`                     | API runtime        | S3 API endpoint của account                                       |
+| `R2_PRESIGNED_URL_TTL_SECONDS`    | API runtime        | Thời gian hiệu lực URL, từ 1 đến 604800 giây, mặc định `900`      |
+| `R2_PLAYBACK_URL_TTL_SECONDS`     | API runtime        | Hiệu lực URL xem media trong thư viện, mặc định `21600` (6 giờ)   |
+| `R2_CORS_ORIGINS`                 | Script `r2:cors`   | Origin web được phép GET/PUT trực tiếp lên R2, cách nhau dấu phẩy |
+| `DATABASE_URL`                    | API runtime        | Chuỗi kết nối PostgreSQL khi chạy API trực tiếp trên host         |
+| `POSTGRES_USER`/`_PASSWORD`/`_DB` | Docker Compose     | Tài khoản và database của service `postgres`                      |
+| `ASSET_MAX_UPLOAD_BYTES`          | API runtime        | Dung lượng tối đa mỗi tệp tải lên, mặc định 20 GB                 |
 
 `NEXT_PUBLIC_API_URL` được nhúng vào JavaScript client trong lúc `next build`. Giá trị này phải là URL
 công khai nhìn thấy từ browser, ví dụ `https://api.example.com`; không dùng hostname nội bộ Docker
@@ -112,6 +117,33 @@ Các địa chỉ mặc định:
 - Playback URL: `GET http://localhost:3001/api/assets/{assetId}/playback-url`
 - Render video: `POST http://localhost:3001/api/renders`
 - Render output URL: `GET http://localhost:3001/api/renders/{renderId}/playback-url`
+- Thư viện phương tiện: `GET http://localhost:3001/api/assets`
+- Phiên tải lên: `POST http://localhost:3001/api/assets/upload-session`
+- URL từng phần: `POST http://localhost:3001/api/assets/{assetId}/upload-parts`
+- Hoàn tất tải lên: `POST http://localhost:3001/api/assets/{assetId}/complete`
+- Xóa tệp: `DELETE http://localhost:3001/api/assets/{assetId}`
+
+API cần PostgreSQL (`DATABASE_URL`) và tự chạy migration khi khởi động. Chạy nhanh một PostgreSQL
+local bằng Docker:
+
+```bash
+docker run -d --name video-editor-postgres -e POSTGRES_USER=editor \
+  -e POSTGRES_PASSWORD=change-me-local-only -e POSTGRES_DB=video_editor \
+  -p 127.0.0.1:5432:5432 postgres:17-alpine
+```
+
+### Thư viện phương tiện và tải lên R2
+
+- Nhận video MP4/MOV và ảnh JPG/PNG/WebP, tối đa `ASSET_MAX_UPLOAD_BYTES` mỗi tệp.
+- Tệp đến 100 MiB tải bằng một lần `PUT`; lớn hơn thì chia phần (tối thiểu 16 MiB, tối đa 10.000
+  phần), 4 phần song song, mỗi phần lỗi mạng được thử lại tối đa 4 lần.
+- Dừng rồi tiếp tục, hoặc chọn lại đúng tệp trong vòng 24 giờ (kể cả sau khi nạp lại trang), sẽ tải
+  tiếp từ các phần đã lưu trên R2.
+- Khi hoàn tất, API kiểm tra dung lượng object và chạy `ffprobe` qua URL ký để lấy thời lượng, kích
+  thước, codec; tệp không đọc được bị đánh dấu `failed`.
+- Object key: `video-editor-demo/assets/{assetId}/original.{mp4|mov|jpg|png|webp}`. Media gốc không bị
+  ghi đè.
+- Phần tải dở bị bỏ (không tiếp tục) được R2 tự dọn theo lifecycle mặc định của bucket.
 
 Ví dụ tạo presigned PUT URL:
 
@@ -269,7 +301,15 @@ tiếp. Cấu hình local development hỗ trợ cả `Content-Type` và range r
 ```
 
 Khi deploy, thay origin local bằng origin chính xác của frontend. Presigned URL hợp lệ vẫn bị browser
-chặn nếu bucket chưa có CORS phù hợp. Xem hướng dẫn
+chặn nếu bucket chưa có CORS phù hợp. Có thể đặt CORS bằng script (gộp vào rule sẵn có, không xóa rule
+của ứng dụng khác), với token R2 có quyền quản trị bucket:
+
+```bash
+pnpm --filter @ag-go-video-editor/api build
+R2_CORS_ORIGINS=https://editor.example.com pnpm --filter @ag-go-video-editor/api r2:cors
+```
+
+Token chỉ có quyền đọc/ghi object sẽ bị R2 từ chối (`AccessDenied`); khi đó cấu hình bằng dashboard. Xem hướng dẫn
 [Configure CORS](https://developers.cloudflare.com/r2/buckets/cors/) của Cloudflare R2.
 
 Ví dụ production:
@@ -296,6 +336,7 @@ Ví dụ production:
 | `pnpm lint`         | Kiểm tra mã nguồn bằng ESLint                  |
 | `pnpm format`       | Định dạng repository bằng Prettier             |
 | `pnpm format:check` | Kiểm tra định dạng mà không thay đổi file      |
+| `pnpm test`         | Chạy unit test của web và API                  |
 
 ## Chức năng hiện tại
 

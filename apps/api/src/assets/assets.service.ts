@@ -1,16 +1,27 @@
 import type {
   CreateAssetUploadUrlResponse,
   GetAssetPlaybackUrlResponse,
+  ListAssetsResponse,
   VideoContentType,
 } from '@ag-go-video-editor/shared';
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
+import type { Repository } from 'typeorm';
 import { StorageService } from '../storage/storage.service';
 import { createOriginalAssetObjectKey } from './asset-object-key';
+import { toAssetResponse } from './asset-response';
+import { AssetUploadSessionEntity } from './entities/asset-upload-session.entity';
+import { AssetEntity } from './entities/asset.entity';
 
 @Injectable()
 export class AssetsService {
-  constructor(private readonly storageService: StorageService) {}
+  constructor(
+    @InjectRepository(AssetEntity) private readonly assets: Repository<AssetEntity>,
+    @InjectRepository(AssetUploadSessionEntity)
+    private readonly sessions: Repository<AssetUploadSessionEntity>,
+    private readonly storageService: StorageService,
+  ) {}
 
   async createUploadUrl(contentType: VideoContentType): Promise<CreateAssetUploadUrlResponse> {
     const assetId = randomUUID();
@@ -37,5 +48,46 @@ export class AssetsService {
       playbackUrl: presignedUrl.url,
       expiresIn: presignedUrl.expiresIn,
     };
+  }
+
+  async listAssets(): Promise<ListAssetsResponse> {
+    const assets = await this.assets.find({ order: { createdAt: 'ASC' } });
+
+    return {
+      assets: await Promise.all(
+        assets.map(async (asset) =>
+          toAssetResponse(
+            asset,
+            asset.status === 'ready'
+              ? await this.storageService.createPresignedContentUrl(asset.storageKey)
+              : null,
+          ),
+        ),
+      ),
+    };
+  }
+
+  async deleteAsset(assetId: string): Promise<void> {
+    const asset = await this.findAsset(assetId);
+    const uploadingSessions = await this.sessions.findBy({ assetId, status: 'uploading' });
+
+    for (const session of uploadingSessions) {
+      if (session.multipartUploadId) {
+        await this.storageService.abortMultipartUpload(asset.storageKey, session.multipartUploadId);
+      }
+    }
+
+    await this.storageService.deleteObject(asset.storageKey);
+    await this.assets.delete({ id: asset.id });
+  }
+
+  private async findAsset(assetId: string): Promise<AssetEntity> {
+    const asset = await this.assets.findOneBy({ id: assetId });
+
+    if (!asset) {
+      throw new NotFoundException('Không tìm thấy tệp phương tiện.');
+    }
+
+    return asset;
   }
 }

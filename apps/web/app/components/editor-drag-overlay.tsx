@@ -43,7 +43,7 @@ export function EditorDragOverlay({ dragData, mediaItems, timelineClips }: Edito
     <div className={`editor-drag-overlay editor-drag-overlay-${dragData.type}`}>
       <OverlayThumbnail media={media} />
       <span className="drag-overlay-copy">
-        <strong>{media.file.name}</strong>
+        <strong>{media.name}</strong>
         <span>{formatMediaDuration(duration)}</span>
       </span>
     </div>

@@ -3,10 +3,66 @@ export interface HealthResponse {
 }
 
 export type VideoContentType = 'video/mp4';
+export type AssetVideoContentType = VideoContentType | 'video/quicktime';
+export type AssetImageContentType = 'image/jpeg' | 'image/png' | 'image/webp';
+export type AssetContentType = AssetVideoContentType | AssetImageContentType;
+export type AssetKind = 'video' | 'image';
+export type AssetStatus = 'uploading' | 'ready' | 'failed';
+export type AssetUploadMode = 'single' | 'multipart';
 
 export interface CreateAssetUploadUrlRequest {
   filename: string;
   contentType: VideoContentType;
+}
+
+export interface CreateAssetUploadSessionRequest {
+  filename: string;
+  contentType: AssetContentType;
+  sizeBytes: number;
+  fingerprint: string;
+}
+
+export interface AssetUploadSessionResponse {
+  assetId: string;
+  mode: AssetUploadMode;
+  partSize: number;
+  partCount: number;
+  completedPartNumbers: number[];
+  uploadUrl: string | null;
+  expiresIn: number;
+}
+
+export interface CreateAssetUploadPartUrlsRequest {
+  partNumbers: number[];
+}
+
+export interface AssetUploadPartUrl {
+  partNumber: number;
+  uploadUrl: string;
+}
+
+export interface AssetUploadPartUrlsResponse {
+  parts: AssetUploadPartUrl[];
+  expiresIn: number;
+}
+
+export interface AssetResponse {
+  id: string;
+  kind: AssetKind;
+  filename: string;
+  contentType: AssetContentType;
+  sizeBytes: number;
+  status: AssetStatus;
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
+  videoCodec: string | null;
+  contentUrl: string | null;
+  createdAt: string;
+}
+
+export interface ListAssetsResponse {
+  assets: AssetResponse[];
 }
 
 export interface CreateAssetUploadUrlResponse {
