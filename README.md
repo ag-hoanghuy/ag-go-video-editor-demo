@@ -122,6 +122,10 @@ Các địa chỉ mặc định:
 - URL từng phần: `POST http://localhost:3001/api/assets/{assetId}/upload-parts`
 - Hoàn tất tải lên: `POST http://localhost:3001/api/assets/{assetId}/complete`
 - Xóa tệp: `DELETE http://localhost:3001/api/assets/{assetId}`
+- Danh sách dự án: `GET http://localhost:3001/api/projects`
+- Tạo dự án: `POST http://localhost:3001/api/projects`
+- Mở dự án: `GET http://localhost:3001/api/projects/{projectId}`
+- Lưu dự án: `PUT http://localhost:3001/api/projects/{projectId}` (kèm `version` đang sửa)
 
 API cần PostgreSQL (`DATABASE_URL`) và tự chạy migration khi khởi động. Chạy nhanh một PostgreSQL
 local bằng Docker:
@@ -131,6 +135,20 @@ docker run -d --name video-editor-postgres -e POSTGRES_USER=editor \
   -e POSTGRES_PASSWORD=change-me-local-only -e POSTGRES_DB=video_editor \
   -p 127.0.0.1:5432:5432 postgres:17-alpine
 ```
+
+### Lưu và mở lại dự án
+
+- Dự án lưu trong bảng `projects` (PostgreSQL): tên, timeline dạng JSON (track, clip, vị trí, điểm cắt,
+  tắt tiếng) và số phiên bản. Clip tham chiếu media bằng `assetId`, không lưu URL ký tạm.
+- Web tự lưu khoảng 1 giây sau mỗi thay đổi, hiện trạng thái lưu ở góc trên; clip dùng tệp chưa tải lên
+  xong thì chờ tải xong mới lưu. Đóng tab khi còn thay đổi chưa lưu thì trình duyệt hỏi xác nhận.
+- Mỗi lần lưu gửi kèm `version`; máy chủ chỉ cập nhật khi đúng phiên bản (`409` nếu tab hoặc máy khác đã
+  lưu trước), nên không ghi đè lẫn nhau.
+- Máy chủ kiểm tra timeline (track chính đứng đầu, không trùng id, clip ≥ 0,1 giây) và mọi `assetId` phải
+  tồn tại, đúng loại. Không xóa được tệp đang được dự án nào dùng (`409` kèm tên dự án).
+- Mở trang lấy dự án theo `?project=`, rồi dự án mở lần trước trên trình duyệt, rồi dự án sửa gần nhất;
+  chưa có thì tạo mới. Chưa có đăng nhập nên mọi người dùng thấy chung danh sách dự án.
+- URL xem media hết hạn sau `R2_PLAYBACK_URL_TTL_SECONDS`; web tự lấy lại mỗi 2 giờ.
 
 ### Thư viện phương tiện và tải lên R2
 

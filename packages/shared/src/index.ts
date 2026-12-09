@@ -103,3 +103,52 @@ export interface GetRenderPlaybackUrlResponse {
   playbackUrl: string;
   expiresIn: number;
 }
+
+export type ProjectClipKind = 'video' | 'image';
+
+// Timeline lưu trong dự án tham chiếu media bằng assetId, không lưu URL ký tạm.
+export interface ProjectTimelineClip {
+  id: string;
+  assetId: string;
+  kind: ProjectClipKind;
+  start: number;
+  trimStart: number;
+  trimEnd: number;
+}
+
+export interface ProjectTimelineTrack {
+  id: string;
+  muted: boolean;
+  clips: ProjectTimelineClip[];
+}
+
+export interface ProjectTimeline {
+  tracks: ProjectTimelineTrack[];
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  version: number;
+  updatedAt: string;
+}
+
+export interface ProjectResponse extends ProjectSummary {
+  timeline: ProjectTimeline;
+  createdAt: string;
+}
+
+export interface ListProjectsResponse {
+  projects: ProjectSummary[];
+}
+
+export interface CreateProjectRequest {
+  name?: string;
+}
+
+// version là phiên bản client đang sửa; máy chủ từ chối (409) nếu đã có bản mới hơn.
+export interface SaveProjectRequest {
+  version: number;
+  name: string;
+  timeline: ProjectTimeline;
+}

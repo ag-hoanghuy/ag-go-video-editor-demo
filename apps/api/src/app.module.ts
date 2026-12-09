@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { AssetsModule } from './assets/assets.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
+import { ProjectsModule } from './projects/projects.module';
 import { RendersModule } from './renders/renders.module';
 
 @Module({
@@ -15,6 +16,7 @@ import { RendersModule } from './renders/renders.module';
     DatabaseModule,
     HealthModule,
     AssetsModule,
+    ProjectsModule,
     RendersModule,
   ],
 })

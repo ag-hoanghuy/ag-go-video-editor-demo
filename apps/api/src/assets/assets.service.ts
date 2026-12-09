@@ -4,10 +4,11 @@ import type {
   ListAssetsResponse,
   VideoContentType,
 } from '@ag-go-video-editor/shared';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import type { Repository } from 'typeorm';
+import { ProjectsService } from '../projects/projects.service';
 import { StorageService } from '../storage/storage.service';
 import { createOriginalAssetObjectKey } from './asset-object-key';
 import { createAssetResponse } from './asset-response';
@@ -21,6 +22,7 @@ export class AssetsService {
     @InjectRepository(AssetUploadSessionEntity)
     private readonly sessions: Repository<AssetUploadSessionEntity>,
     private readonly storageService: StorageService,
+    private readonly projectsService: ProjectsService,
   ) {}
 
   async createUploadUrl(contentType: VideoContentType): Promise<CreateAssetUploadUrlResponse> {
@@ -62,6 +64,14 @@ export class AssetsService {
 
   async deleteAsset(assetId: string): Promise<void> {
     const asset = await this.findAsset(assetId);
+    const usedByProjects = await this.projectsService.findProjectNamesUsingAsset(asset.id);
+
+    if (usedByProjects.length > 0) {
+      throw new ConflictException(
+        `Tệp đang được dùng trong dự án: ${usedByProjects.map((name) => `"${name}"`).join(', ')}.`,
+      );
+    }
+
     const uploadingSessions = await this.sessions.findBy({ assetId, status: 'uploading' });
 
     for (const session of uploadingSessions) {

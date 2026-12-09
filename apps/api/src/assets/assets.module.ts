@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { FfmpegModule } from '../ffmpeg/ffmpeg.module';
+import { ProjectsModule } from '../projects/projects.module';
 import { StorageModule } from '../storage/storage.module';
 import { ASSET_UPLOAD_CONFIG, loadAssetUploadConfig } from './asset-upload.config';
 import { AssetPreviewProxiesService } from './asset-preview-proxies.service';
@@ -16,6 +17,7 @@ import { AssetEntity } from './entities/asset.entity';
   imports: [
     StorageModule,
     FfmpegModule,
+    ProjectsModule,
     TypeOrmModule.forFeature([AssetEntity, AssetUploadSessionEntity]),
   ],
   controllers: [AssetsController],

@@ -1,0 +1,192 @@
+import 'reflect-metadata';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import type { ProjectTimeline } from '@ag-go-video-editor/shared';
+import { FindOperator, type Repository } from 'typeorm';
+import { describe, expect, it } from 'vitest';
+import type { AssetEntity } from '../assets/entities/asset.entity';
+import type { ProjectEntity } from './entities/project.entity';
+import { defaultProjectName, ProjectsService } from './projects.service';
+
+const videoAssetId = '11111111-1111-4111-8111-111111111111';
+const imageAssetId = '22222222-2222-4222-8222-222222222222';
+
+function createProjectRepository() {
+  const rows = new Map<string, ProjectEntity>();
+  let clock = 0;
+
+  return {
+    rows,
+    create: (value: Partial<ProjectEntity>) => ({ ...value }) as ProjectEntity,
+    save: async (value: ProjectEntity) => {
+      const saved = { ...value, createdAt: new Date(++clock), updatedAt: new Date(clock) };
+      rows.set(value.id, saved);
+      return saved;
+    },
+    find: async () => [...rows.values()].sort((a, b) => +b.updatedAt - +a.updatedAt),
+    findOneBy: async ({ id }: { id: string }) => {
+      const row = rows.get(id);
+      return row ? { ...row } : null;
+    },
+    update: async (criteria: { id: string; version: number }, changes: Partial<ProjectEntity>) => {
+      const row = rows.get(criteria.id);
+
+      if (!row || row.version !== criteria.version) {
+        return { affected: 0 };
+      }
+
+      rows.set(criteria.id, { ...row, ...changes, updatedAt: new Date(++clock) });
+      return { affected: 1 };
+    },
+  };
+}
+
+function createAssetRepository(assets: Array<Pick<AssetEntity, 'id' | 'kind' | 'status'>>) {
+  return {
+    findBy: async ({ id, status }: { id: FindOperator<string[]>; status: string }) =>
+      assets.filter(
+        (asset) => (id.value as unknown as string[]).includes(asset.id) && asset.status === status,
+      ),
+  };
+}
+
+function setup() {
+  const projects = createProjectRepository();
+  const assets = createAssetRepository([
+    { id: videoAssetId, kind: 'video', status: 'ready' },
+    { id: imageAssetId, kind: 'image', status: 'ready' },
+  ]);
+  const service = new ProjectsService(
+    projects as unknown as Repository<ProjectEntity>,
+    assets as unknown as Repository<AssetEntity>,
+  );
+
+  return { projects, service };
+}
+
+function timeline(overrides: Partial<ProjectTimeline['tracks'][number]['clips'][number]> = {}) {
+  return {
+    tracks: [
+      {
+        id: 'main',
+        muted: false,
+        clips: [
+          {
+            id: 'clip-a',
+            assetId: videoAssetId,
+            kind: 'video' as const,
+            start: 0,
+            trimStart: 2,
+            trimEnd: 8,
+            ...overrides,
+          },
+        ],
+      },
+      {
+        id: 'overlay',
+        muted: true,
+        clips: [
+          {
+            id: 'clip-p',
+            assetId: imageAssetId,
+            kind: 'image' as const,
+            start: 3,
+            trimStart: 0,
+            trimEnd: 5,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+describe('ProjectsService', () => {
+  it('tạo dự án mới với tên mặc định, track chính rỗng và phiên bản 1', async () => {
+    const { service } = setup();
+
+    await expect(service.createProject()).resolves.toMatchObject({
+      name: defaultProjectName,
+      version: 1,
+      timeline: { tracks: [{ id: 'main', muted: false, clips: [] }] },
+    });
+  });
+
+  it('lưu timeline và tên mới thì tăng phiên bản, mở lại thấy đúng nội dung', async () => {
+    const { service } = setup();
+    const project = await service.createProject('Quảng cáo');
+
+    const saved = await service.saveProject(project.id, {
+      version: 1,
+      name: '  Quảng cáo tết  ',
+      timeline: timeline(),
+    });
+
+    expect(saved).toMatchObject({ name: 'Quảng cáo tết', version: 2 });
+    await expect(service.getProject(project.id)).resolves.toMatchObject({
+      version: 2,
+      timeline: timeline(),
+    });
+  });
+
+  it('lưu bằng phiên bản cũ (tab khác đã lưu) thì báo xung đột, không ghi đè', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+    await service.saveProject(project.id, { version: 1, name: 'Bản A', timeline: timeline() });
+
+    await expect(
+      service.saveProject(project.id, { version: 1, name: 'Bản B', timeline: timeline() }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.getProject(project.id)).resolves.toMatchObject({ name: 'Bản A' });
+  });
+
+  it('hai lần lưu cùng lúc với cùng phiên bản thì chỉ một lần thành công', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+
+    const results = await Promise.allSettled([
+      service.saveProject(project.id, { version: 1, name: 'A', timeline: timeline() }),
+      service.saveProject(project.id, { version: 1, name: 'B', timeline: timeline() }),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+  });
+
+  it('từ chối timeline dùng tệp không còn trong thư viện hoặc sai loại', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+
+    await expect(
+      service.saveProject(project.id, {
+        version: 1,
+        name: 'A',
+        timeline: timeline({ assetId: '33333333-3333-4333-8333-333333333333' }),
+      }),
+    ).rejects.toThrow('không còn trong thư viện');
+    await expect(
+      service.saveProject(project.id, {
+        version: 1,
+        name: 'A',
+        timeline: timeline({ kind: 'image' }),
+      }),
+    ).rejects.toThrow('Loại clip không khớp');
+  });
+
+  it('từ chối clip quá ngắn, clip trùng id và track đầu không phải track chính', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+    const save = (value: ProjectTimeline) =>
+      service.saveProject(project.id, { version: 1, name: 'A', timeline: value });
+
+    await expect(save(timeline({ trimEnd: 2.05 }))).rejects.toBeInstanceOf(BadRequestException);
+    await expect(save(timeline({ id: 'clip-p' }))).rejects.toThrow('trùng id');
+    await expect(save({ tracks: [...timeline().tracks].reverse() })).rejects.toThrow('track chính');
+  });
+
+  it('mở dự án không tồn tại thì báo 404', async () => {
+    const { service } = setup();
+
+    await expect(service.getProject('44444444-4444-4444-8444-444444444444')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+});

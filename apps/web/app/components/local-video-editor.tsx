@@ -8,7 +8,7 @@ import {
   useSensors,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import type { ChangeEvent, RefObject } from 'react';
+import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import {
   useCallback,
   useEffect,
@@ -21,9 +21,11 @@ import {
 import { EditorDragOverlay } from './editor-drag-overlay';
 import { EditorTimeline } from './editor-timeline';
 import { MediaLibrary } from './media-library';
+import { ProjectMenu, ProjectSaveStatus } from './project-menu';
 import type { AssetResponse } from '@ag-go-video-editor/shared';
 import { useFilmstripFrameManager } from '../hooks/use-filmstrip-frame-manager';
 import { useMediaUploads } from '../hooks/use-media-uploads';
+import { useProjectPersistence } from '../hooks/use-project-persistence';
 import { useThrottledValue } from '../hooks/use-throttled-value';
 import { useTimelineAudioLayers } from '../hooks/use-timeline-audio-layers';
 import { useVideoLoading } from '../hooks/use-video-loading';
@@ -69,6 +71,7 @@ import {
   trimTimelineTrackClip,
   type TimelineCutSide,
   type TimelineDropTarget,
+  type TimelineTrack,
 } from '../lib/timeline-tracks';
 import {
   beginTimelineTrimTransaction,
@@ -143,6 +146,7 @@ type EditorAction =
   | { type: 'begin-timeline-trim'; clipId: string }
   | { type: 'commit-timeline-trim' }
   | { type: 'cancel-timeline-trim' }
+  | { type: 'load-timeline'; tracks: TimelineTrack[] }
   | { type: 'undo-timeline-edit' }
   | { type: 'redo-timeline-edit' };
 
@@ -150,6 +154,8 @@ type EditorAction =
 const previewProxyPollIntervalMs = 10_000;
 // Khi kéo mép cắt, xem trước chỉ tua theo nhịp này thay vì mỗi lần chuột di chuyển.
 const trimPreviewSeekIntervalMs = 150;
+// URL ký xem media hết hạn sau 6 giờ (R2_PLAYBACK_URL_TTL_SECONDS); làm mới sớm để mở editor lâu không bị lỗi.
+const mediaUrlRefreshIntervalMs = 2 * 60 * 60 * 1000;
 const previewLoadingDelayMs = 300;
 
 // Chưa đọc được frame rate từ media nên bước khung hình bằng phím mũi tên lấy theo 30 fps.
@@ -396,6 +402,15 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
         ...state,
         timelineHistory: cancelTimelineTrimTransaction(state.timelineHistory),
       };
+    case 'load-timeline':
+      // Mở dự án là điểm bắt đầu mới: không cho hoàn tác về timeline trước khi mở.
+      return {
+        ...state,
+        timelineHistory: createTimelineHistoryState({
+          tracks: action.tracks,
+          selectedClipId: null,
+        }),
+      };
     case 'undo-timeline-edit': {
       const timelineHistory = undoTimelineEdit(state.timelineHistory);
       const selectedClip = findTimelineClip(
@@ -437,7 +452,7 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   );
 }
 
-function TopBar() {
+function TopBar({ children }: { children: ReactNode }) {
   return (
     <header className="editor-topbar">
       <div className="editor-brand">
@@ -450,14 +465,7 @@ function TopBar() {
         </div>
       </div>
 
-      <div className="project-title" aria-label="Tên dự án">
-        Dự án chưa đặt tên
-      </div>
-
-      <div className="local-mode-badge">
-        <span aria-hidden="true">●</span>
-        Dòng thời gian chưa được lưu
-      </div>
+      {children}
     </header>
   );
 }
@@ -818,6 +826,40 @@ export function LocalVideoEditor() {
     return () => controller.abort();
   }, []);
 
+  const refreshServerMediaUrls = useEffectEvent((assets: AssetResponse[]) => {
+    for (const asset of assets) {
+      const item = editorState.mediaItems.find((mediaItem) => mediaItem.id === asset.id);
+
+      if (!item || item.file !== null || !asset.contentUrl) {
+        continue;
+      }
+
+      dispatch({
+        type: 'update-media',
+        id: item.id,
+        changes: {
+          objectUrl: asset.previewUrl ?? asset.contentUrl,
+          thumbnailUrl:
+            asset.kind === 'image' ? asset.contentUrl : (asset.thumbnailUrl ?? item.thumbnailUrl),
+        },
+      });
+    }
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      listAssets(controller.signal)
+        .then(({ assets }) => refreshServerMediaUrls(assets))
+        .catch(() => undefined);
+    }, mediaUrlRefreshIntervalMs);
+
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, []);
+
   const hasPendingPreviewProxy = editorState.mediaItems.some(
     (item) => item.file === null && item.proxyStatus === 'pending',
   );
@@ -1111,6 +1153,15 @@ export function LocalVideoEditor() {
     onPlaybackError: setPlaybackError,
     onTimelineTimeChange: setCurrentTimelineTime,
   });
+  const projectPersistence = useProjectPersistence({
+    tracks: timelineTracks,
+    mediaItems: editorState.mediaItems,
+    onProjectLoaded: (tracks) => {
+      dispatch({ type: 'load-timeline', tracks });
+      setCurrentTimelineTime(0);
+      setTimelineFitRequestVersion((version) => version + 1);
+    },
+  });
   useTimelineAudioLayers({
     tracks: timelineTracks,
     segments: playbackSegments,
@@ -1382,7 +1433,22 @@ export function LocalVideoEditor() {
 
   return (
     <main className="editor-shell">
-      <TopBar />
+      <TopBar>
+        <ProjectMenu
+          projectId={projectPersistence.projectId}
+          projectName={projectPersistence.projectName}
+          projects={projectPersistence.projects}
+          onCreateProject={() => void projectPersistence.createNewProject()}
+          onLoadProjects={projectPersistence.loadProjects}
+          onOpenProject={projectPersistence.openProject}
+          onRenameProject={projectPersistence.renameProject}
+        />
+        <ProjectSaveStatus
+          state={projectPersistence.saveState}
+          onReload={projectPersistence.reloadProject}
+          onRetry={projectPersistence.retrySave}
+        />
+      </TopBar>
       <DndContext
         sensors={sensors}
         onDragStart={handleDragStart}
