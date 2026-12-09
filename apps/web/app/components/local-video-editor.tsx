@@ -55,12 +55,14 @@ import {
   deleteTimelineClip,
   getTimelineClipDuration,
   getTimelineDuration,
+  getTimelineCutPosition,
   getTimelinePositionAtTime,
-  getTimelineSplitSourceTime,
   insertTimelineClip,
+  removeTimelineClipSide,
   splitTimelineClip,
   trimTimelineClip,
   type TimelineClip,
+  type TimelineCutSide,
   type TimelineTrimEdge,
 } from '../lib/timeline';
 import {
@@ -113,12 +115,21 @@ type EditorAction =
       leftClipId: string;
       rightClipId: string;
     }
+  | {
+      type: 'remove-timeline-clip-side';
+      clipId: string;
+      side: TimelineCutSide;
+      sourceTime: number;
+    }
   | { type: 'delete-timeline-clip'; clipId: string }
   | { type: 'begin-timeline-trim'; clipId: string }
   | { type: 'commit-timeline-trim' }
   | { type: 'cancel-timeline-trim' }
   | { type: 'undo-timeline-edit' }
   | { type: 'redo-timeline-edit' };
+
+// Chưa đọc được frame rate từ media nên bước khung hình bằng phím mũi tên lấy theo 30 fps.
+const keyboardFrameStepSeconds = 1 / 30;
 
 const unplayableMovMessage =
   'Trình duyệt không phát được video MOV này (có thể do mã hóa HEVC). Tệp vẫn được tải lên.';
@@ -288,6 +299,28 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
           selectedClipId: action.rightClipId,
         }),
         activeMediaId: originalClip.mediaId,
+      };
+    }
+    case 'remove-timeline-clip-side': {
+      const clips = removeTimelineClipSide(
+        state.timelineHistory.present.clips,
+        action.clipId,
+        action.side,
+        action.sourceTime,
+      );
+      const clip = clips?.find((item) => item.id === action.clipId);
+
+      if (!clips || !clip) {
+        return state;
+      }
+
+      return {
+        ...state,
+        timelineHistory: commitTimelineEdit(state.timelineHistory, {
+          clips,
+          selectedClipId: clip.id,
+        }),
+        activeMediaId: clip.mediaId,
       };
     }
     case 'delete-timeline-clip': {
@@ -600,6 +633,7 @@ export function LocalVideoEditor() {
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [previewControlMode, setPreviewControlMode] = useState<PreviewControlMode>('library');
   const [previewRequestVersion, setPreviewRequestVersion] = useState(0);
+  const [timelineFitRequestVersion, setTimelineFitRequestVersion] = useState(0);
   const filmstripFrameManager = useFilmstripFrameManager();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const firstPreviewPlayerRef = useRef<HTMLVideoElement>(null);
@@ -1011,6 +1045,7 @@ export function LocalVideoEditor() {
 
       if (clip && insertionIndex !== null) {
         dispatch({ type: 'add-timeline-clip', clip, insertionIndex });
+        setTimelineFitRequestVersion((version) => version + 1);
         timelineChanged = true;
       }
     } else {
@@ -1056,10 +1091,10 @@ export function LocalVideoEditor() {
     [timelineClips, mediaDurations, safeTimelineTime],
   );
   const selectedTimelineClip = timelineClips.find((clip) => clip.id === selectedClipId) ?? null;
-  const selectedSplitSourceTime = selectedClipId
-    ? getTimelineSplitSourceTime(timelineClips, selectedClipId, safeTimelineTime)
-    : null;
   const isTrimTransactionActive = timelineHistory.trimTransactionStart !== null;
+  const timelineCutPosition = isTrimTransactionActive
+    ? null
+    : getTimelineCutPosition(timelineClips, safeTimelineTime);
   const canUndoTimeline = timelineHistory.past.length > 0 && !isTrimTransactionActive;
   const canRedoTimeline = timelineHistory.future.length > 0 && !isTrimTransactionActive;
   const libraryMedia =
@@ -1209,8 +1244,8 @@ export function LocalVideoEditor() {
     setPreviewControlMode('timeline');
   };
 
-  const handleSplitSelectedClip = () => {
-    if (!selectedTimelineClip || selectedSplitSourceTime === null) {
+  const handleSplitAtPlayhead = () => {
+    if (!timelineCutPosition) {
       return;
     }
 
@@ -1218,11 +1253,34 @@ export function LocalVideoEditor() {
     setPlaybackError(null);
     dispatch({
       type: 'split-timeline-clip',
-      clipId: selectedTimelineClip.id,
-      sourceTime: selectedSplitSourceTime,
+      clipId: timelineCutPosition.clip.id,
+      sourceTime: timelineCutPosition.sourceTime,
       leftClipId: crypto.randomUUID(),
       rightClipId: crypto.randomUUID(),
     });
+    setPreviewControlMode('timeline');
+    setPreviewRequestVersion((version) => version + 1);
+  };
+
+  const handleRemoveClipSide = (side: TimelineCutSide) => {
+    if (!timelineCutPosition) {
+      return;
+    }
+
+    pauseTimelinePlayback();
+    setPlaybackError(null);
+    dispatch({
+      type: 'remove-timeline-clip-side',
+      clipId: timelineCutPosition.clip.id,
+      side,
+      sourceTime: timelineCutPosition.sourceTime,
+    });
+
+    // Bỏ phần bên trái thì phần còn lại dồn về đầu clip, nên playhead đi theo điểm cắt.
+    if (side === 'left') {
+      setCurrentTimelineTime(timelineCutPosition.clipStart);
+    }
+
     setPreviewControlMode('timeline');
     setPreviewRequestVersion((version) => version + 1);
   };
@@ -1278,30 +1336,72 @@ export function LocalVideoEditor() {
     setPreviewRequestVersion((version) => version + 1);
   }, [pauseTimelinePlayback, timelineHistory]);
 
+  const handleEditorKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.altKey || isEditableKeyboardTarget(event.target)) {
+      return;
+    }
+
+    const key = event.key.toLowerCase();
+    const hasPrimaryModifier = event.ctrlKey || event.metaKey;
+    const hasAnyModifier = hasPrimaryModifier || event.shiftKey;
+    const isUndo = hasPrimaryModifier && key === 'z' && !event.shiftKey;
+    const isShiftRedo = hasPrimaryModifier && key === 'z' && event.shiftKey;
+    const isWindowsRedo = event.ctrlKey && !event.metaKey && key === 'y' && !event.shiftKey;
+
+    if (isUndo && canUndoTimeline) {
+      event.preventDefault();
+      handleUndoTimeline();
+    } else if ((isShiftRedo || isWindowsRedo) && canRedoTimeline) {
+      event.preventDefault();
+      handleRedoTimeline();
+    } else if (key === ' ' && !hasAnyModifier) {
+      // Chặn cả hành vi mặc định để Space không bấm lại nút đang được focus.
+      event.preventDefault();
+
+      if (!event.repeat) {
+        handleToggleTimelinePlayback();
+      }
+    } else if (hasPrimaryModifier && key === 'b' && !event.shiftKey) {
+      event.preventDefault();
+      handleSplitAtPlayhead();
+    } else if (hasAnyModifier || timelineClips.length === 0) {
+      return;
+    } else if (key === 'q') {
+      event.preventDefault();
+      handleRemoveClipSide('left');
+    } else if (key === 'w') {
+      event.preventDefault();
+      handleRemoveClipSide('right');
+    } else if ((key === 'delete' || key === 'backspace') && selectedTimelineClip) {
+      event.preventDefault();
+
+      if (!isTrimTransactionActive) {
+        handleDeleteSelectedClip();
+      }
+    } else if (key === 'arrowleft' || key === 'arrowright') {
+      event.preventDefault();
+      const direction = key === 'arrowleft' ? -1 : 1;
+      handleTimelineSeek(safeTimelineTime + direction * keyboardFrameStepSeconds);
+    }
+  });
+
+  const handleEditorKeyUp = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === ' ' && !isEditableKeyboardTarget(event.target)) {
+      event.preventDefault();
+    }
+  });
+
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || isEditableKeyboardTarget(event.target)) {
-        return;
-      }
+    const keyDownListener = (event: KeyboardEvent) => handleEditorKeyDown(event);
+    const keyUpListener = (event: KeyboardEvent) => handleEditorKeyUp(event);
 
-      const key = event.key.toLowerCase();
-      const hasPrimaryModifier = event.ctrlKey || event.metaKey;
-      const isUndo = hasPrimaryModifier && key === 'z' && !event.shiftKey;
-      const isShiftRedo = hasPrimaryModifier && key === 'z' && event.shiftKey;
-      const isWindowsRedo = event.ctrlKey && !event.metaKey && key === 'y' && !event.shiftKey;
-
-      if (isUndo && canUndoTimeline) {
-        event.preventDefault();
-        handleUndoTimeline();
-      } else if ((isShiftRedo || isWindowsRedo) && canRedoTimeline) {
-        event.preventDefault();
-        handleRedoTimeline();
-      }
+    window.addEventListener('keydown', keyDownListener);
+    window.addEventListener('keyup', keyUpListener);
+    return () => {
+      window.removeEventListener('keydown', keyDownListener);
+      window.removeEventListener('keyup', keyUpListener);
     };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [canRedoTimeline, canUndoTimeline, handleRedoTimeline, handleUndoTimeline]);
+  }, []);
 
   return (
     <main className="editor-shell">
@@ -1316,19 +1416,19 @@ export function LocalVideoEditor() {
         onDragEnd={handleDragEnd}
       >
         <div className="editor-body">
-          <div className="editor-upper-workspace">
-            <ToolRail />
-            <MediaLibrary
-              mediaItems={editorState.mediaItems}
-              activeMediaId={editorState.activeMediaId}
-              libraryMessage={libraryMessage}
-              fileInputRef={fileInputRef}
-              onImport={handleImport}
-              onSelect={handleLibrarySelect}
-              onRemove={(id) => void handleRemove(id)}
-              onPauseUpload={pauseUpload}
-              onResumeUpload={handleResumeUpload}
-            />
+          <ToolRail />
+          <MediaLibrary
+            mediaItems={editorState.mediaItems}
+            activeMediaId={editorState.activeMediaId}
+            libraryMessage={libraryMessage}
+            fileInputRef={fileInputRef}
+            onImport={handleImport}
+            onSelect={handleLibrarySelect}
+            onRemove={(id) => void handleRemove(id)}
+            onPauseUpload={pauseUpload}
+            onResumeUpload={handleResumeUpload}
+          />
+          <div className="editor-main-column">
             <PreviewWorkspace
               activePlayerIndex={activePlayerIndex}
               firstPlayerRef={firstPreviewPlayerRef}
@@ -1338,36 +1438,40 @@ export function LocalVideoEditor() {
               secondPlayerRef={secondPreviewPlayerRef}
               target={previewTarget}
             />
+            <EditorTimeline
+              clips={timelineClips}
+              trimOriginClips={timelineHistory.trimTransactionStart?.clips ?? null}
+              mediaItems={editorState.mediaItems}
+              selectedClipId={selectedClipId}
+              mediaDropIndex={mediaDropIndex}
+              filmstripManager={filmstripFrameManager}
+              currentTimelineTime={safeTimelineTime}
+              fitRequestVersion={timelineFitRequestVersion}
+              canCutAtPlayhead={timelineCutPosition !== null}
+              canPlay={timelineClips.length > 0 && !isTrimTransactionActive}
+              canDeleteSelectedClip={selectedTimelineClip !== null && !isTrimTransactionActive}
+              canRedo={canRedoTimeline}
+              canUndo={canUndoTimeline}
+              isPlaying={isPlaying}
+              onDeleteLeft={() => handleRemoveClipSide('left')}
+              onDeleteRight={() => handleRemoveClipSide('right')}
+              onDeleteSelectedClip={handleDeleteSelectedClip}
+              onRedo={handleRedoTimeline}
+              onSeek={handleTimelineSeek}
+              onScrubStart={handleTimelineScrubStart}
+              onScrubMove={handleTimelineScrubMove}
+              onScrubEnd={handleTimelineScrubEnd}
+              onScrubCancel={handleTimelineScrubCancel}
+              onSelectClip={handleTimelineClipSelect}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onTrimCancel={handleTimelineTrimCancel}
+              onTrimCommit={handleTimelineTrimCommit}
+              onTrimClip={handleTimelineClipTrim}
+              onTrimStart={handleTimelineTrimStart}
+              onTogglePlayback={handleToggleTimelinePlayback}
+              onUndo={handleUndoTimeline}
+            />
           </div>
-          <EditorTimeline
-            clips={timelineClips}
-            mediaItems={editorState.mediaItems}
-            selectedClipId={selectedClipId}
-            mediaDropIndex={mediaDropIndex}
-            filmstripManager={filmstripFrameManager}
-            currentTimelineTime={safeTimelineTime}
-            canPlay={timelineClips.length > 0 && !isTrimTransactionActive}
-            canDeleteSelectedClip={selectedTimelineClip !== null && !isTrimTransactionActive}
-            canRedo={canRedoTimeline}
-            canSplitSelectedClip={selectedSplitSourceTime !== null && !isTrimTransactionActive}
-            canUndo={canUndoTimeline}
-            isPlaying={isPlaying}
-            onDeleteSelectedClip={handleDeleteSelectedClip}
-            onRedo={handleRedoTimeline}
-            onSeek={handleTimelineSeek}
-            onScrubStart={handleTimelineScrubStart}
-            onScrubMove={handleTimelineScrubMove}
-            onScrubEnd={handleTimelineScrubEnd}
-            onScrubCancel={handleTimelineScrubCancel}
-            onSelectClip={handleTimelineClipSelect}
-            onSplitSelectedClip={handleSplitSelectedClip}
-            onTrimCancel={handleTimelineTrimCancel}
-            onTrimCommit={handleTimelineTrimCommit}
-            onTrimClip={handleTimelineClipTrim}
-            onTrimStart={handleTimelineTrimStart}
-            onTogglePlayback={handleToggleTimelinePlayback}
-            onUndo={handleUndoTimeline}
-          />
         </div>
 
         <DragOverlay adjustScale={false}>

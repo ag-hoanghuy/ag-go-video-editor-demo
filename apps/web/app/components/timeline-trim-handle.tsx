@@ -1,14 +1,19 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  getTimelineClipDuration,
   getTimelineSecondsFromPixelDelta,
+  snapTimelineTime,
   type TimelineClip,
   type TimelineTrimEdge,
 } from '../lib/timeline';
 
 interface TimelineTrimHandleProps {
   clip: TimelineClip;
+  clipStart: number;
   edge: TimelineTrimEdge;
   mediaDuration: number;
+  pixelsPerSecond: number;
+  getSnapTargets: (edge: TimelineTrimEdge) => number[];
   onTrimCancel: () => void;
   onTrimCommit: () => void;
   onTrimStart: (clip: TimelineClip) => void;
@@ -24,12 +29,20 @@ interface TrimSession {
   pointerId: number;
   initialClientX: number;
   initialSourceTime: number;
+  initialEdgeTime: number;
+  pixelsPerSecond: number;
+  snapTargets: number[];
 }
+
+const snapThresholdPixels = 8;
 
 export function TimelineTrimHandle({
   clip,
+  clipStart,
   edge,
   mediaDuration,
+  pixelsPerSecond,
+  getSnapTargets,
   onTrimCancel,
   onTrimCommit,
   onTrimStart,
@@ -45,8 +58,22 @@ export function TimelineTrimHandle({
       return;
     }
 
-    const deltaSeconds = getTimelineSecondsFromPixelDelta(clientX - session.initialClientX);
-    onTrim(clip.id, edge, session.initialSourceTime + deltaSeconds, mediaDuration);
+    const deltaSeconds = getTimelineSecondsFromPixelDelta(
+      clientX - session.initialClientX,
+      session.pixelsPerSecond,
+    );
+    const edgeTime = snapTimelineTime(
+      session.initialEdgeTime + deltaSeconds,
+      session.snapTargets,
+      snapThresholdPixels / session.pixelsPerSecond,
+    );
+
+    onTrim(
+      clip.id,
+      edge,
+      session.initialSourceTime + edgeTime - session.initialEdgeTime,
+      mediaDuration,
+    );
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -60,6 +87,9 @@ export function TimelineTrimHandle({
       pointerId: event.pointerId,
       initialClientX: event.clientX,
       initialSourceTime: edge === 'start' ? clip.trimStart : clip.trimEnd,
+      initialEdgeTime: edge === 'start' ? clipStart : clipStart + getTimelineClipDuration(clip),
+      pixelsPerSecond,
+      snapTargets: getSnapTargets(edge),
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     setIsTrimming(true);

@@ -15,11 +15,28 @@ export interface TimelinePosition {
 }
 
 export type TimelineTrimEdge = 'start' | 'end';
+export type TimelineCutSide = 'left' | 'right';
 
-export const timelinePixelsPerSecond = 20;
-export const minimumTimelineClipWidth = 72;
+export interface TimelineCutPosition {
+  clip: TimelineClip;
+  clipStart: number;
+  sourceTime: number;
+}
+
+export interface TimelineZoomRange {
+  minimum: number;
+  maximum: number;
+}
+
 export const minimumTimelineClipDuration = 0.1;
+export const maximumTimelinePixelsPerSecond = 240;
+// Khoảng trống cuối nội dung để còn chỗ thả clip mới khi timeline vừa khung.
+export const timelineEndPaddingPixels = 120;
 
+const defaultTimelinePixelsPerSecond = 20;
+const minimumTimelinePixelsPerSecond = 0.01;
+const minimumRulerLabelSpacing = 84;
+const rulerIntervals = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 const sourceTimeEpsilon = 0.001;
 const timelineComparisonEpsilon = 0.000000001;
 
@@ -56,8 +73,90 @@ export function getTimelineDuration(clips: TimelineClip[]): number {
   return clips.reduce((duration, clip) => duration + getTimelineClipDuration(clip), 0);
 }
 
-export function getTimelineSecondsFromPixelDelta(deltaX: number): number {
-  return Number.isFinite(deltaX) ? deltaX / timelinePixelsPerSecond : 0;
+export function getTimelineSecondsFromPixelDelta(deltaX: number, pixelsPerSecond: number): number {
+  return Number.isFinite(deltaX) && pixelsPerSecond > 0 ? deltaX / pixelsPerSecond : 0;
+}
+
+export function getTimelineFitPixelsPerSecond(duration: number, availableWidth: number): number {
+  const usableWidth = availableWidth - timelineEndPaddingPixels;
+
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(usableWidth)) {
+    return defaultTimelinePixelsPerSecond;
+  }
+
+  if (usableWidth <= 0) {
+    return minimumTimelinePixelsPerSecond;
+  }
+
+  return clamp(
+    usableWidth / duration,
+    minimumTimelinePixelsPerSecond,
+    maximumTimelinePixelsPerSecond,
+  );
+}
+
+// Cho thu nhỏ quá mức vừa khung một chút như CapCut, nhưng không thu vô hạn.
+export function getTimelineZoomRange(fitPixelsPerSecond: number): TimelineZoomRange {
+  const minimum = clamp(
+    fitPixelsPerSecond / 2,
+    minimumTimelinePixelsPerSecond,
+    maximumTimelinePixelsPerSecond,
+  );
+
+  return { minimum, maximum: maximumTimelinePixelsPerSecond };
+}
+
+export function clampTimelinePixelsPerSecond(
+  pixelsPerSecond: number,
+  range: TimelineZoomRange,
+): number {
+  return Number.isFinite(pixelsPerSecond)
+    ? clamp(pixelsPerSecond, range.minimum, range.maximum)
+    : range.minimum;
+}
+
+// Kéo mép phải thì các clip phía sau dồn theo, nên chỉ playhead là mốc cố định để hút.
+export function getTimelineTrimSnapTargets(
+  clips: TimelineClip[],
+  clipId: string,
+  edge: TimelineTrimEdge,
+  playheadTime: number,
+): number[] {
+  const clipIndex = clips.findIndex((clip) => clip.id === clipId);
+
+  if (clipIndex === -1) {
+    return [];
+  }
+
+  if (edge === 'end') {
+    return [playheadTime];
+  }
+
+  const boundaries = getTimelineClipBoundaries(clips).filter(
+    (_, index) => index !== clipIndex && index !== clipIndex + 1,
+  );
+
+  return [playheadTime, ...boundaries];
+}
+
+export function snapTimelineTime(
+  time: number,
+  targets: readonly number[],
+  thresholdSeconds: number,
+): number {
+  let snappedTime = time;
+  let closestDistance = thresholdSeconds;
+
+  for (const target of targets) {
+    const distance = Math.abs(target - time);
+
+    if (distance <= closestDistance) {
+      snappedTime = target;
+      closestDistance = distance;
+    }
+  }
+
+  return snappedTime;
 }
 
 export function trimTimelineClip(
@@ -112,19 +211,41 @@ export function canSplitTimelineClip(clip: TimelineClip, sourceTime: number): bo
   );
 }
 
-export function getTimelineSplitSourceTime(
+// Clip nằm dưới playhead và có thể cắt tại đó; không cần chọn clip trước như CapCut.
+export function getTimelineCutPosition(
   clips: TimelineClip[],
-  selectedClipId: string,
   globalTime: number,
-): number | null {
+): TimelineCutPosition | null {
   const position = getTimelinePositionAtTime(clips, globalTime);
 
-  if (!position || position.clip.id !== selectedClipId) {
+  if (!position) {
     return null;
   }
 
   const sourceTime = position.clip.trimStart + position.localOffset;
-  return canSplitTimelineClip(position.clip, sourceTime) ? sourceTime : null;
+
+  return canSplitTimelineClip(position.clip, sourceTime)
+    ? { clip: position.clip, clipStart: position.clipStart, sourceTime }
+    : null;
+}
+
+export function removeTimelineClipSide(
+  clips: TimelineClip[],
+  clipId: string,
+  side: TimelineCutSide,
+  sourceTime: number,
+): TimelineClip[] | null {
+  const clipIndex = clips.findIndex((clip) => clip.id === clipId);
+  const clip = clips[clipIndex];
+
+  if (!clip || !canSplitTimelineClip(clip, sourceTime)) {
+    return null;
+  }
+
+  const trimmedClip =
+    side === 'left' ? { ...clip, trimStart: sourceTime } : { ...clip, trimEnd: sourceTime };
+
+  return clips.map((item, index) => (index === clipIndex ? trimmedClip : item));
 }
 
 export function splitTimelineClip(
@@ -226,16 +347,24 @@ export function getTimelinePositionAtTime(
   return lastPosition;
 }
 
-export function getTimelineTimeFromContentX(contentX: number, timelineDuration: number): number {
-  if (!Number.isFinite(contentX)) {
+export function getTimelineTimeFromContentX(
+  contentX: number,
+  timelineDuration: number,
+  pixelsPerSecond: number,
+): number {
+  if (!Number.isFinite(contentX) || pixelsPerSecond <= 0) {
     return 0;
   }
 
-  return clampTimelineTime(contentX / timelinePixelsPerSecond, timelineDuration);
+  return clampTimelineTime(contentX / pixelsPerSecond, timelineDuration);
 }
 
-export function getTimelineContentXFromTime(time: number, timelineDuration: number): number {
-  return clampTimelineTime(time, timelineDuration) * timelinePixelsPerSecond;
+export function getTimelineContentXFromTime(
+  time: number,
+  timelineDuration: number,
+  pixelsPerSecond: number,
+): number {
+  return clampTimelineTime(time, timelineDuration) * pixelsPerSecond;
 }
 
 export function formatTimelineTime(time: number): string {
@@ -266,15 +395,18 @@ export function getTimelineClipEnd(clips: TimelineClip[], clipIndex: number): nu
   return clip ? getTimelineClipStart(clips, clipIndex) + getTimelineClipDuration(clip) : 0;
 }
 
-export function getTimelineClipWidth(clip: TimelineClip): number {
-  return Math.max(
-    minimumTimelineClipWidth,
-    getTimelineClipDuration(clip) * timelinePixelsPerSecond,
-  );
+export function getTimelineClipWidth(clip: TimelineClip, pixelsPerSecond: number): number {
+  return getTimelineClipDuration(clip) * pixelsPerSecond;
 }
 
-export function getTimelineVisualWidth(clips: TimelineClip[]): number {
-  return clips.reduce((width, clip) => width + getTimelineClipWidth(clip), 0);
+export function getTimelineClipBoundaries(clips: TimelineClip[]): number[] {
+  const boundaries = [0];
+
+  for (const clip of clips) {
+    boundaries.push((boundaries.at(-1) ?? 0) + getTimelineClipDuration(clip));
+  }
+
+  return boundaries;
 }
 
 export function insertTimelineClip(
@@ -286,41 +418,35 @@ export function insertTimelineClip(
   return [...clips.slice(0, safeIndex), clip, ...clips.slice(safeIndex)];
 }
 
-function getRulerInterval(duration: number): number {
-  const targetInterval = duration / 5;
-  const magnitude = 10 ** Math.floor(Math.log10(Math.max(targetInterval, 1)));
-  const normalizedInterval = targetInterval / magnitude;
-
-  if (normalizedInterval <= 1) {
-    return magnitude;
-  }
-
-  if (normalizedInterval <= 2) {
-    return magnitude * 2;
-  }
-
-  if (normalizedInterval <= 5) {
-    return magnitude * 5;
-  }
-
-  return magnitude * 10;
+export function getTimelineRulerInterval(pixelsPerSecond: number): number {
+  return (
+    rulerIntervals.find((interval) => interval * pixelsPerSecond >= minimumRulerLabelSpacing) ??
+    rulerIntervals.at(-1) ??
+    1
+  );
 }
 
-export function getTimelineRulerMarks(duration: number): number[] {
-  if (!Number.isFinite(duration) || duration <= 0) {
+export function getTimelineRulerMarks(endTime: number, interval: number): number[] {
+  if (!Number.isFinite(endTime) || endTime <= 0 || interval <= 0) {
     return [0];
   }
 
-  const interval = getRulerInterval(duration);
-  const marks = [0];
+  const markCount = Math.floor(endTime / interval + timelineComparisonEpsilon) + 1;
+  return Array.from({ length: markCount }, (_, index) => index * interval);
+}
 
-  for (let time = interval; time < duration; time += interval) {
-    marks.push(time);
+export function formatTimelineRulerLabel(time: number, interval: number): string {
+  const totalSeconds = Math.floor(time + timelineComparisonEpsilon);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const minuteLabel = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  const label = hours > 0 ? `${String(hours).padStart(2, '0')}:${minuteLabel}` : minuteLabel;
+
+  if (interval >= 1) {
+    return label;
   }
 
-  if (marks.at(-1) !== duration) {
-    marks.push(duration);
-  }
-
-  return marks;
+  const tenths = Math.round((time - totalSeconds) * 10) % 10;
+  return `${label}.${tenths}`;
 }
