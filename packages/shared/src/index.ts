@@ -8,6 +8,7 @@ export type AssetImageContentType = 'image/jpeg' | 'image/png' | 'image/webp';
 export type AssetContentType = AssetVideoContentType | AssetImageContentType;
 export type AssetKind = 'video' | 'image';
 export type AssetStatus = 'uploading' | 'ready' | 'failed';
+export type AssetProxyStatus = 'not_needed' | 'pending' | 'ready' | 'failed';
 export type AssetUploadMode = 'single' | 'multipart';
 
 export interface CreateAssetUploadUrlRequest {
@@ -59,6 +60,8 @@ export interface AssetResponse {
   videoCodec: string | null;
   contentUrl: string | null;
   thumbnailUrl: string | null;
+  previewUrl: string | null;
+  proxyStatus: AssetProxyStatus | null;
   createdAt: string;
 }
 

@@ -11,6 +11,7 @@ import {
   hasReachedTimelineClipEnd,
 } from '../lib/timeline-playback';
 import { getTimelineDuration, type TimelineClip } from '../lib/timeline';
+import { runWithStallWatchdog, VideoStallError } from '../lib/video-stall-watchdog';
 
 export type PreviewControlMode = 'library' | 'timeline';
 export type PreviewPlayerIndex = 0 | 1;
@@ -74,6 +75,8 @@ interface ScrubSourceContext {
 }
 
 const sourceTimeTolerance = 0.0005;
+const videoStallTimeoutMs = 2000;
+const maximumVideoStallReloads = 2;
 
 function areScrubTargetsEqual(left: TimelineScrubTarget, right: TimelineScrubTarget): boolean {
   return (
@@ -317,25 +320,35 @@ export function useLocalVideoPreview(
         video.load();
       }
 
-      try {
-        await waitForLoadedMetadata(video, signal);
-        throwIfAborted(signal);
+      for (let stallReloads = 0; ; stallReloads += 1) {
+        try {
+          await runWithStallWatchdog(video, signal, videoStallTimeoutMs, async (stageSignal) => {
+            await waitForLoadedMetadata(video, stageSignal);
+            throwIfAborted(stageSignal);
 
-        if (sourceTime !== null) {
-          await seekVideo(video, sourceTime, signal);
+            if (sourceTime !== null) {
+              await seekVideo(video, sourceTime, stageSignal);
+            }
+
+            await waitForPlayableData(video, stageSignal);
+          });
+          throwIfAborted(signal);
+          return { playerIndex, video };
+        } catch (error) {
+          // Kết nối treo thì nạp lại cùng nguồn: trình duyệt mở request mới và thường phục hồi ngay.
+          if (error instanceof VideoStallError && stallReloads < maximumVideoStallReloads) {
+            video.load();
+            continue;
+          }
+
+          if (!isAbortError(error) && slot.mediaId === mediaId && slot.objectUrl === objectUrl) {
+            releaseVideo(video);
+            slot.mediaId = null;
+            slot.objectUrl = null;
+          }
+
+          throw error;
         }
-
-        await waitForPlayableData(video, signal);
-        throwIfAborted(signal);
-        return { playerIndex, video };
-      } catch (error) {
-        if (!isAbortError(error) && slot.mediaId === mediaId && slot.objectUrl === objectUrl) {
-          releaseVideo(video);
-          slot.mediaId = null;
-          slot.objectUrl = null;
-        }
-
-        throw error;
       }
     },
     [getPlayer],
@@ -462,7 +475,28 @@ export function useLocalVideoPreview(
         return;
       }
 
-      await seekVideoForScrub(video, latestTarget.sourceTime, context.controller.signal);
+      try {
+        await runWithStallWatchdog(
+          video,
+          context.controller.signal,
+          videoStallTimeoutMs,
+          (stageSignal) => seekVideoForScrub(video, latestTarget.sourceTime, stageSignal),
+        );
+      } catch (error) {
+        if (!(error instanceof VideoStallError)) {
+          throw error;
+        }
+
+        // Request tua bị treo: nạp lại nguồn rồi tua tới vị trí mới nhất người dùng đang kéo tới.
+        video.load();
+        await preparePlayer(
+          resolvedPlayerIndex,
+          target.mediaId,
+          target.objectUrl,
+          latestScrubTargetRef.current?.sourceTime ?? latestTarget.sourceTime,
+          context.controller.signal,
+        );
+      }
 
       const currentLatestTarget = latestScrubTargetRef.current;
 
@@ -784,7 +818,8 @@ export function useLocalVideoPreview(
         return;
       }
 
-      if (hasReachedTimelineClipEnd(clip, video.currentTime)) {
+      // Proxy có thể ngắn hơn file gốc vài mili giây; phát hết proxy cũng coi như tới cuối clip.
+      if (hasReachedTimelineClipEnd(clip, video.currentTime) || video.ended) {
         transitionToNextClipRef.current(context);
         return;
       }

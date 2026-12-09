@@ -7,11 +7,12 @@ export async function createAssetResponse(
   storageService: StorageService,
 ): Promise<AssetResponse> {
   const isReady = asset.status === 'ready';
-  const [contentUrl, thumbnailUrl] = await Promise.all([
-    isReady ? storageService.createPresignedContentUrl(asset.storageKey) : null,
-    isReady && asset.thumbnailKey
-      ? storageService.createPresignedContentUrl(asset.thumbnailKey)
-      : null,
+  const signReadyObject = (objectKey: string | null) =>
+    isReady && objectKey ? storageService.createPresignedContentUrl(objectKey) : null;
+  const [contentUrl, thumbnailUrl, previewUrl] = await Promise.all([
+    signReadyObject(asset.storageKey),
+    signReadyObject(asset.thumbnailKey),
+    signReadyObject(asset.proxyStatus === 'ready' ? asset.proxyKey : null),
   ]);
 
   return {
@@ -27,6 +28,8 @@ export async function createAssetResponse(
     videoCodec: asset.videoCodec,
     contentUrl,
     thumbnailUrl,
+    previewUrl,
+    proxyStatus: asset.proxyStatus,
     createdAt: asset.createdAt.toISOString(),
   };
 }

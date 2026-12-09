@@ -115,6 +115,22 @@ export class StorageService {
     await pipeline(response.Body, createWriteStream(filePath, { flags: 'wx' }));
   }
 
+  async readObjectStart(objectKey: string, byteLength: number): Promise<Uint8Array> {
+    const response = await this.client.send(
+      new GetObjectCommand({
+        Bucket: this.config.bucket,
+        Key: objectKey,
+        Range: `bytes=0-${byteLength - 1}`,
+      }),
+    );
+
+    if (!response.Body) {
+      throw new Error('R2 không trả về nội dung object.');
+    }
+
+    return response.Body.transformToByteArray();
+  }
+
   async uploadFile(options: UploadFileOptions): Promise<void> {
     const fileStats = await stat(options.filePath);
     const body = createReadStream(options.filePath);

@@ -19,6 +19,14 @@ interface ExtractVideoThumbnailOptions {
   maximumSize: number;
 }
 
+interface CreatePreviewProxyOptions {
+  input: string;
+  outputPath: string;
+  maximumShortSide: number;
+  maximumBitrate: string;
+  bufferSize: string;
+}
+
 export interface MediaProbeResult {
   durationSeconds: number | null;
   width: number | null;
@@ -106,6 +114,49 @@ export class FfmpegService {
       `scale=${options.maximumSize}:${options.maximumSize}:force_original_aspect_ratio=decrease`,
       '-q:v',
       '4',
+      options.outputPath,
+    ]);
+  }
+
+  // Proxy xem trước: cạnh ngắn tối đa maximumShortSide, keyframe mỗi giây và moov ở đầu file để tua nhanh.
+  async createPreviewProxy(options: CreatePreviewProxyOptions): Promise<void> {
+    const shortSide = options.maximumShortSide;
+
+    await this.runProcess('ffmpeg', [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      options.input,
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      '-map_metadata',
+      '-1',
+      '-vf',
+      `scale=w='if(gt(iw,ih),-2,min(${shortSide},iw))':h='if(gt(iw,ih),min(${shortSide},ih),-2)'`,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '23',
+      '-maxrate',
+      options.maximumBitrate,
+      '-bufsize',
+      options.bufferSize,
+      '-force_key_frames',
+      'expr:gte(t,n_forced*1)',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-movflags',
+      '+faststart',
       options.outputPath,
     ]);
   }

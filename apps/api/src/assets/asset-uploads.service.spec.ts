@@ -4,6 +4,7 @@ import { FindOperator, type Repository } from 'typeorm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FfmpegService, MediaProbeResult } from '../ffmpeg/ffmpeg.service';
 import type { StorageService, StoredPart } from '../storage/storage.service';
+import type { AssetPreviewProxiesService } from './asset-preview-proxies.service';
 import type { AssetThumbnailsService } from './asset-thumbnails.service';
 import { AssetUploadsService } from './asset-uploads.service';
 import { AssetUploadSessionEntity } from './entities/asset-upload-session.entity';
@@ -92,16 +93,22 @@ function setup(
       asset.thumbnailKey = `video-editor-demo/assets/${asset.id}/thumbnail.jpg`;
     }),
   };
+  const previewProxies = {
+    evaluate: vi.fn(async (asset: AssetEntity) => {
+      asset.proxyStatus = 'pending';
+    }),
+  };
   const service = new AssetUploadsService(
     assets as unknown as Repository<AssetEntity>,
     sessions as unknown as Repository<AssetUploadSessionEntity>,
     storage as unknown as StorageService,
     ffmpeg as unknown as FfmpegService,
     thumbnails as unknown as AssetThumbnailsService,
+    previewProxies as unknown as AssetPreviewProxiesService,
     { maximumUploadBytes: 20 * 1024 * mebibyte },
   );
 
-  return { assets, sessions, storage, ffmpeg, thumbnails, service };
+  return { assets, sessions, storage, ffmpeg, thumbnails, previewProxies, service };
 }
 
 const smallVideo = {
@@ -208,6 +215,8 @@ describe('AssetUploadsService.complete', () => {
       thumbnailUrl: `${signedUrl}&key=video-editor-demo/assets/${session.assetId}/thumbnail.jpg`,
     });
     expect(context.thumbnails.createThumbnail).toHaveBeenCalledOnce();
+    expect(context.previewProxies.evaluate).toHaveBeenCalledOnce();
+    expect(asset).toMatchObject({ proxyStatus: 'pending', previewUrl: null });
     expect(context.sessions.rows.values().next().value?.status).toBe('completed');
   });
 

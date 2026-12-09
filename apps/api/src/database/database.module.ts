@@ -5,6 +5,7 @@ import { AssetUploadSessionEntity } from '../assets/entities/asset-upload-sessio
 import { AssetEntity } from '../assets/entities/asset.entity';
 import { CreateAssets1765270000000 } from './migrations/1765270000000-create-assets';
 import { AddAssetThumbnailKey1765440000000 } from './migrations/1765440000000-add-asset-thumbnail-key';
+import { AddAssetPreviewProxy1765450000000 } from './migrations/1765450000000-add-asset-preview-proxy';
 
 function readDatabaseUrl(configService: ConfigService): string {
   const value = configService.get<unknown>('DATABASE_URL');
@@ -24,7 +25,11 @@ function readDatabaseUrl(configService: ConfigService): string {
         type: 'postgres',
         url: readDatabaseUrl(configService),
         entities: [AssetEntity, AssetUploadSessionEntity],
-        migrations: [CreateAssets1765270000000, AddAssetThumbnailKey1765440000000],
+        migrations: [
+          CreateAssets1765270000000,
+          AddAssetThumbnailKey1765440000000,
+          AddAssetPreviewProxy1765450000000,
+        ],
         // Demo chạy một instance API nên tự chạy migration lúc khởi động.
         migrationsRun: true,
         synchronize: false,

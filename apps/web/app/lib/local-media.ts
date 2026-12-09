@@ -1,4 +1,9 @@
-import type { AssetContentType, AssetKind, AssetResponse } from '@ag-go-video-editor/shared';
+import type {
+  AssetContentType,
+  AssetKind,
+  AssetProxyStatus,
+  AssetResponse,
+} from '@ag-go-video-editor/shared';
 
 export type LocalMediaStatus = 'processing' | 'ready' | 'error';
 export type MediaUploadStatus =
@@ -18,12 +23,14 @@ export interface LocalMediaItem {
   contentType: AssetContentType;
   // null khi mục được nạp lại từ máy chủ: trình duyệt không còn giữ tệp gốc.
   file: File | null;
+  // Video nặng từ máy chủ phát bằng proxy nhẹ nếu đã có; tệp vừa nhập phát bằng blob local.
   objectUrl: string;
   duration: number | null;
   thumbnailUrl: string | null;
   status: LocalMediaStatus;
   errorMessage: string | null;
   assetId: string | null;
+  proxyStatus: AssetProxyStatus | null;
   upload: MediaUploadState;
 }
 
@@ -145,12 +152,13 @@ export function createLibraryMediaItem(asset: AssetResponse): LocalMediaItem {
     size: asset.sizeBytes,
     contentType: asset.contentType,
     file: null,
-    objectUrl: contentUrl,
+    objectUrl: asset.previewUrl ?? contentUrl,
     duration: asset.durationSeconds,
     thumbnailUrl: isReady ? thumbnailUrl : null,
     status: isReady ? (needsBrowserProcessing ? 'processing' : 'ready') : 'error',
     errorMessage: null,
     assetId: asset.id,
+    proxyStatus: asset.proxyStatus,
     upload: isReady
       ? { status: 'uploaded', progress: 100, errorMessage: null }
       : asset.status === 'uploading'

@@ -24,6 +24,7 @@ import {
 } from './asset-content-type';
 import { createOriginalAssetObjectKey } from './asset-object-key';
 import { createAssetResponse } from './asset-response';
+import { AssetPreviewProxiesService } from './asset-preview-proxies.service';
 import { AssetThumbnailsService } from './asset-thumbnails.service';
 import { ASSET_UPLOAD_CONFIG, type AssetUploadConfig } from './asset-upload.config';
 import { AssetUploadSessionEntity } from './entities/asset-upload-session.entity';
@@ -54,6 +55,7 @@ export class AssetUploadsService {
     private readonly storageService: StorageService,
     private readonly ffmpegService: FfmpegService,
     private readonly assetThumbnails: AssetThumbnailsService,
+    private readonly previewProxies: AssetPreviewProxiesService,
     @Inject(ASSET_UPLOAD_CONFIG) private readonly config: AssetUploadConfig,
   ) {}
 
@@ -92,6 +94,8 @@ export class AssetUploadsService {
         height: null,
         videoCodec: null,
         thumbnailKey: null,
+        proxyKey: null,
+        proxyStatus: null,
       }),
     );
     const session = await this.sessions.save(
@@ -183,6 +187,7 @@ export class AssetUploadsService {
     session.status = 'completed';
     await this.sessions.save(session);
     await this.assetThumbnails.createThumbnail(asset);
+    await this.previewProxies.evaluate(asset);
 
     return createAssetResponse(asset, this.storageService);
   }

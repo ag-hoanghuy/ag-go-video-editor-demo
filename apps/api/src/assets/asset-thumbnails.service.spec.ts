@@ -26,6 +26,8 @@ function createAsset(changes: Partial<AssetEntity> = {}): AssetEntity {
     height: 1080,
     videoCodec: 'h264',
     thumbnailKey: null,
+    proxyKey: null,
+    proxyStatus: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
     ...changes,

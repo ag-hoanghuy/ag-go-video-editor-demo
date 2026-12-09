@@ -1,4 +1,9 @@
-import type { AssetContentType, AssetKind, AssetStatus } from '@ag-go-video-editor/shared';
+import type {
+  AssetContentType,
+  AssetKind,
+  AssetProxyStatus,
+  AssetStatus,
+} from '@ag-go-video-editor/shared';
 import { Column, CreateDateColumn, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm';
 
 @Entity('assets')
@@ -39,6 +44,13 @@ export class AssetEntity {
 
   @Column({ name: 'thumbnail_key', type: 'varchar', length: 500, nullable: true })
   thumbnailKey!: string | null;
+
+  @Column({ name: 'proxy_key', type: 'varchar', length: 500, nullable: true })
+  proxyKey!: string | null;
+
+  // null: chưa đánh giá (asset tải lên trước khi có proxy), máy chủ sẽ đánh giá bù lúc khởi động.
+  @Column({ name: 'proxy_status', type: 'varchar', length: 20, nullable: true })
+  proxyStatus!: AssetProxyStatus | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

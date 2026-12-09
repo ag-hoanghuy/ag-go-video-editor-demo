@@ -698,6 +698,23 @@ video:focus-visible {
   object-fit: contain;
 }
 
+.preview-loading {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 13px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: rgb(10 11 14 / 78%);
+  color: #d8d9de;
+  font-size: 0.72rem;
+  pointer-events: none;
+}
+
 .preview-empty {
   position: relative;
   z-index: 1;

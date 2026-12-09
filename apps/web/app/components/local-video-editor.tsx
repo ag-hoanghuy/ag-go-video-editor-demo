@@ -30,6 +30,8 @@ import { MediaLibrary } from './media-library';
 import type { AssetResponse } from '@ag-go-video-editor/shared';
 import { useFilmstripFrameManager } from '../hooks/use-filmstrip-frame-manager';
 import { useMediaUploads } from '../hooks/use-media-uploads';
+import { useThrottledValue } from '../hooks/use-throttled-value';
+import { useVideoLoading } from '../hooks/use-video-loading';
 import {
   useLocalVideoPreview,
   type LocalVideoPreviewTarget,
@@ -88,7 +90,14 @@ interface EditorState {
 type MediaItemChanges = Partial<
   Pick<
     LocalMediaItem,
-    'duration' | 'thumbnailUrl' | 'status' | 'errorMessage' | 'assetId' | 'upload'
+    | 'duration'
+    | 'thumbnailUrl'
+    | 'status'
+    | 'errorMessage'
+    | 'assetId'
+    | 'upload'
+    | 'objectUrl'
+    | 'proxyStatus'
   >
 >;
 
@@ -127,6 +136,12 @@ type EditorAction =
   | { type: 'cancel-timeline-trim' }
   | { type: 'undo-timeline-edit' }
   | { type: 'redo-timeline-edit' };
+
+// Máy chủ tạo proxy chạy nền; hỏi lại định kỳ để đổi sang proxy khi xong mà không cần nạp lại trang.
+const previewProxyPollIntervalMs = 10_000;
+// Khi kéo mép cắt, xem trước chỉ tua theo nhịp này thay vì mỗi lần chuột di chuyển.
+const trimPreviewSeekIntervalMs = 150;
+const previewLoadingDelayMs = 300;
 
 // Chưa đọc được frame rate từ media nên bước khung hình bằng phím mũi tên lấy theo 30 fps.
 const keyboardFrameStepSeconds = 1 / 30;
@@ -550,6 +565,11 @@ function PreviewWorkspace({
   const isVideoMedia = media?.kind === 'video';
   const firstPlayerIsActive = isVideoMedia && activePlayerIndex === 0;
   const secondPlayerIsActive = isVideoMedia && activePlayerIndex === 1;
+  const isVideoLoading = useVideoLoading(
+    activePlayerIndex === 0 ? firstPlayerRef : secondPlayerRef,
+    isVideoMedia,
+    previewLoadingDelayMs,
+  );
 
   return (
     <section className="preview-workspace" aria-label="Khu vực xem trước">
@@ -589,6 +609,12 @@ function PreviewWorkspace({
         {media?.kind === 'image' ? (
           // eslint-disable-next-line @next/next/no-img-element -- ảnh từ blob/R2 qua redirect, next/image không tối ưu được.
           <img className="local-image-preview" src={media.objectUrl} alt={media.name} />
+        ) : null}
+        {isVideoLoading ? (
+          <div className="preview-loading" role="status">
+            <span className="processing-spinner" aria-hidden="true" />
+            Đang tải video…
+          </div>
         ) : null}
         {!media ? (
           <div className="preview-empty">
@@ -853,6 +879,52 @@ export function LocalVideoEditor() {
     return () => controller.abort();
   }, []);
 
+  const hasPendingPreviewProxy = editorState.mediaItems.some(
+    (item) => item.file === null && item.proxyStatus === 'pending',
+  );
+
+  const applyPreviewProxyUpdates = useEffectEvent((assets: AssetResponse[]) => {
+    for (const asset of assets) {
+      const item = editorState.mediaItems.find((mediaItem) => mediaItem.id === asset.id);
+
+      if (!item || item.file !== null || item.proxyStatus !== 'pending') {
+        continue;
+      }
+
+      if (asset.previewUrl) {
+        dispatch({
+          type: 'update-media',
+          id: item.id,
+          changes: { objectUrl: asset.previewUrl, proxyStatus: 'ready' },
+        });
+      } else if (asset.proxyStatus !== 'pending') {
+        dispatch({
+          type: 'update-media',
+          id: item.id,
+          changes: { proxyStatus: asset.proxyStatus },
+        });
+      }
+    }
+  });
+
+  useEffect(() => {
+    if (!hasPendingPreviewProxy) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      listAssets(controller.signal)
+        .then(({ assets }) => applyPreviewProxyUpdates(assets))
+        .catch(() => undefined);
+    }, previewProxyPollIntervalMs);
+
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [hasPendingPreviewProxy]);
+
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
@@ -898,6 +970,7 @@ export function LocalVideoEditor() {
         status: kind === 'image' ? 'ready' : 'processing',
         errorMessage: null,
         assetId: null,
+        proxyStatus: null,
         upload: { status: 'queued', progress: 0, errorMessage: null },
       };
     });
@@ -1102,6 +1175,11 @@ export function LocalVideoEditor() {
   const timelineMedia =
     editorState.mediaItems.find((item) => item.id === timelinePosition?.clip.mediaId) ?? null;
   const previewMedia = previewControlMode === 'timeline' ? timelineMedia : libraryMedia;
+  const previewSourceTime = useThrottledValue(
+    timelinePosition?.sourceTime ?? null,
+    trimPreviewSeekIntervalMs,
+    isTrimTransactionActive,
+  );
   const previewTarget = useMemo<LocalVideoPreviewTarget | null>(() => {
     if (!previewMedia || previewMedia.kind === 'image') {
       return null;
@@ -1112,9 +1190,9 @@ export function LocalVideoEditor() {
       objectUrl: previewMedia.objectUrl,
       mode: previewControlMode,
       requestVersion: previewRequestVersion,
-      sourceTime: previewControlMode === 'timeline' ? (timelinePosition?.sourceTime ?? null) : null,
+      sourceTime: previewControlMode === 'timeline' ? previewSourceTime : null,
     };
-  }, [previewControlMode, previewMedia, previewRequestVersion, timelinePosition?.sourceTime]);
+  }, [previewControlMode, previewMedia, previewRequestVersion, previewSourceTime]);
   const {
     activePlayerIndex,
     beginTimelineScrub,

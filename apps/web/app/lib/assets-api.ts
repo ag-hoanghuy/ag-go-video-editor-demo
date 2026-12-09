@@ -106,7 +106,13 @@ function isAssetResponse(value: unknown): value is AssetResponse {
     isNullableNumber(value.width) &&
     isNullableNumber(value.height) &&
     (value.contentUrl === null || typeof value.contentUrl === 'string') &&
-    (value.thumbnailUrl === null || typeof value.thumbnailUrl === 'string')
+    (value.thumbnailUrl === null || typeof value.thumbnailUrl === 'string') &&
+    (value.previewUrl === null || typeof value.previewUrl === 'string') &&
+    (value.proxyStatus === null ||
+      value.proxyStatus === 'not_needed' ||
+      value.proxyStatus === 'pending' ||
+      value.proxyStatus === 'ready' ||
+      value.proxyStatus === 'failed')
   );
 }
 

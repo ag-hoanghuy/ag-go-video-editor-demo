@@ -15,6 +15,8 @@ const videoAsset: AssetResponse = {
   videoCodec: 'h264',
   contentUrl: 'https://bucket.example/original.mp4?signed',
   thumbnailUrl: 'https://bucket.example/thumbnail.jpg?signed',
+  previewUrl: null,
+  proxyStatus: 'not_needed',
   createdAt: '2026-12-09T00:00:00.000Z',
 };
 
@@ -25,6 +27,27 @@ describe('createLibraryMediaItem', () => {
       duration: 20,
       thumbnailUrl: videoAsset.thumbnailUrl,
       objectUrl: videoAsset.contentUrl,
+    });
+  });
+
+  it('video nặng đã có proxy thì phát bằng proxy, vẫn giữ thời lượng của file gốc', () => {
+    expect(
+      createLibraryMediaItem({
+        ...videoAsset,
+        previewUrl: 'https://bucket.example/proxy.mp4?signed',
+        proxyStatus: 'ready',
+      }),
+    ).toMatchObject({
+      objectUrl: 'https://bucket.example/proxy.mp4?signed',
+      proxyStatus: 'ready',
+      duration: 20,
+    });
+  });
+
+  it('proxy đang tạo thì tạm phát file gốc', () => {
+    expect(createLibraryMediaItem({ ...videoAsset, proxyStatus: 'pending' })).toMatchObject({
+      objectUrl: videoAsset.contentUrl,
+      proxyStatus: 'pending',
     });
   });
 

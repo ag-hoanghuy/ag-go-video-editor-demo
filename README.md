@@ -145,6 +145,13 @@ docker run -d --name video-editor-postgres -e POSTGRES_USER=editor \
   `video-editor-demo/assets/{assetId}/thumbnail.jpg`; danh sách thư viện trả `thumbnailUrl` để web hiện
   ngay khi nạp lại trang. Video tải lên trước đó được tạo bù khi API khởi động. Tạo thumbnail lỗi không
   làm hỏng asset: web tự tạo ảnh xem trước như cũ.
+- Video khó phát mượt từ R2 được tạo thêm proxy xem trước `video-editor-demo/assets/{assetId}/proxy.mp4`
+  (H.264, cạnh ngắn tối đa 720px, tối đa 3 Mbps, keyframe mỗi giây, moov ở đầu file). Điều kiện: không
+  phải H.264, lớn hơn 1080p, bitrate trên 10 Mbps, moov nằm sau mdat hoặc MP4 phân mảnh. API đánh giá
+  bằng 64 KB đầu file lúc hoàn tất tải lên, tạo proxy chạy nền lần lượt từng video (tải file gốc về thư mục
+  tạm rồi chuyển mã, nên máy chủ cần đủ dung lượng đĩa tạm bằng video lớn nhất). Danh sách trả `previewUrl`
+  và `proxyStatus`; web dùng proxy để xem và tạo filmstrip, file gốc giữ nguyên cho xuất bản dựng. Video tải
+  lên trước đó được đánh giá bù khi API khởi động; xóa asset thì xóa cả proxy.
 - Object key: `video-editor-demo/assets/{assetId}/original.{mp4|mov|jpg|png|webp}`. Media gốc không bị
   ghi đè.
 - Phần tải dở bị bỏ (không tiếp tục) được R2 tự dọn theo lifecycle mặc định của bucket.

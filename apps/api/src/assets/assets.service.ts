@@ -72,8 +72,10 @@ export class AssetsService {
 
     await this.storageService.deleteObject(asset.storageKey);
 
-    if (asset.thumbnailKey) {
-      await this.storageService.deleteObject(asset.thumbnailKey);
+    for (const derivativeKey of [asset.thumbnailKey, asset.proxyKey]) {
+      if (derivativeKey) {
+        await this.storageService.deleteObject(derivativeKey);
+      }
     }
 
     await this.assets.delete({ id: asset.id });

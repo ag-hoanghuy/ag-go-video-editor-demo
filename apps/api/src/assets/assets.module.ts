@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { FfmpegModule } from '../ffmpeg/ffmpeg.module';
 import { StorageModule } from '../storage/storage.module';
 import { ASSET_UPLOAD_CONFIG, loadAssetUploadConfig } from './asset-upload.config';
+import { AssetPreviewProxiesService } from './asset-preview-proxies.service';
 import { AssetThumbnailsService } from './asset-thumbnails.service';
 import { AssetUploadsService } from './asset-uploads.service';
 import { AssetsController } from './assets.controller';
@@ -25,6 +26,7 @@ import { AssetEntity } from './entities/asset.entity';
       useFactory: loadAssetUploadConfig,
     },
     AssetsService,
+    AssetPreviewProxiesService,
     AssetThumbnailsService,
     AssetUploadsService,
   ],
