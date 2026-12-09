@@ -4,18 +4,20 @@ import {
   getTimelineClipStart,
   getTimelineDuration,
   getTimelinePositionAtTime,
-  type TimelineClip,
   type TimelinePosition,
+  type TimelineSourceRange,
 } from './timeline';
 
-export interface TimelinePlaybackClipPosition {
-  clip: TimelineClip;
+export interface TimelinePlaybackClipPosition<T extends TimelineSourceRange = TimelineSourceRange> {
+  clip: T;
   clipIndex: number;
   clipStart: number;
   clipEnd: number;
 }
 
-export interface TimelinePlaybackPosition extends TimelinePosition {
+export interface TimelinePlaybackPosition<
+  T extends TimelineSourceRange = TimelineSourceRange,
+> extends TimelinePosition<T> {
   timelineTime: number;
   timelineDuration: number;
   isAtTimelineEnd: boolean;
@@ -23,11 +25,11 @@ export interface TimelinePlaybackPosition extends TimelinePosition {
 
 const playbackBoundaryEpsilon = 0.001;
 
-export function getTimelinePlaybackPosition(
-  clips: TimelineClip[],
+export function getTimelinePlaybackPosition<T extends TimelineSourceRange>(
+  clips: readonly T[],
   globalTime: number,
   mediaDurations?: ReadonlyMap<string, number | null>,
-): TimelinePlaybackPosition | null {
+): TimelinePlaybackPosition<T> | null {
   const timelineDuration = getTimelineDuration(clips);
   const position = getTimelinePositionAtTime(clips, globalTime, mediaDurations);
 
@@ -45,10 +47,10 @@ export function getTimelinePlaybackPosition(
   };
 }
 
-export function getNextTimelinePlaybackPosition(
-  clips: TimelineClip[],
+export function getNextTimelinePlaybackPosition<T extends TimelineSourceRange>(
+  clips: readonly T[],
   clipIndex: number,
-): TimelinePlaybackClipPosition | null {
+): TimelinePlaybackClipPosition<T> | null {
   for (let nextClipIndex = clipIndex + 1; nextClipIndex < clips.length; nextClipIndex += 1) {
     const clip = clips[nextClipIndex];
 
@@ -76,7 +78,7 @@ export function getNextTimelinePlaybackPosition(
 }
 
 export function getTimelineTimeFromPlaybackSource(
-  clips: TimelineClip[],
+  clips: readonly TimelineSourceRange[],
   clipIndex: number,
   sourceTime: number,
 ): number {
@@ -94,6 +96,6 @@ export function getTimelineTimeFromPlaybackSource(
   return clampTimelineTime(clipStart + localOffset, getTimelineDuration(clips));
 }
 
-export function hasReachedTimelineClipEnd(clip: TimelineClip, sourceTime: number): boolean {
+export function hasReachedTimelineClipEnd(clip: TimelineSourceRange, sourceTime: number): boolean {
   return Number.isFinite(sourceTime) && sourceTime + playbackBoundaryEpsilon >= clip.trimEnd;
 }

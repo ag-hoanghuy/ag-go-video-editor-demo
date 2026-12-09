@@ -8,8 +8,6 @@ export type EditorDragData =
       clipId: string;
     };
 
-export const timelineTrackDndId = 'timeline-track';
-
 export function getMediaDndId(mediaId: string): string {
   return `media:${mediaId}`;
 }

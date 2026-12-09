@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getFilmstripFrameCacheKey, getFilmstripTimestamps } from '../lib/filmstrip';
+import {
+  getFilmstripFrameCacheKey,
+  getFilmstripFrameCount,
+  getFilmstripTimestamps,
+} from '../lib/filmstrip';
 import type { FilmstripFrameManager } from '../lib/filmstrip-frame-manager';
 import type { LocalMediaItem } from '../lib/local-media';
 import type { TimelineClip } from '../lib/timeline';
@@ -95,6 +99,23 @@ export function TimelineFilmstrip({
       isActive = false;
     };
   }, [frameKeys, isNearViewport, manager, media.id, media.objectUrl, timestamps]);
+
+  // Ảnh không có khung hình theo thời gian: lặp lại chính ảnh đó dọc theo clip.
+  if (media.kind === 'image') {
+    return (
+      <div ref={containerRef} className="timeline-filmstrip" aria-hidden="true">
+        {Array.from({ length: getFilmstripFrameCount(clipWidth) }, (_, index) => (
+          <span
+            key={index}
+            className="timeline-filmstrip-frame"
+            style={
+              media.thumbnailUrl ? { backgroundImage: `url(${media.thumbnailUrl})` } : undefined
+            }
+          />
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div ref={containerRef} className="timeline-filmstrip" aria-hidden="true">

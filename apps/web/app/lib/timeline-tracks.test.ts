@@ -1,0 +1,278 @@
+import { describe, expect, it } from 'vitest';
+import type { TimelineClip } from './timeline';
+import {
+  addTimelineClip,
+  areTimelineSegmentsEquivalent,
+  createTimelineClip,
+  createTimelineTracks,
+  deleteTimelineTrackClip,
+  finishTimelineTrim,
+  flattenTimelineTracks,
+  getTimelineCutTarget,
+  getTimelineTracksDuration,
+  getTimelineTrimSnapTargets,
+  mainTimelineTrackId,
+  moveTimelineClip,
+  removeTimelineClipSide,
+  splitTimelineTrackClip,
+  toggleTimelineTrackMute,
+  trimTimelineTrackClip,
+  type TimelineTrack,
+} from './timeline-tracks';
+
+function clip(
+  id: string,
+  start: number,
+  trimStart: number,
+  trimEnd: number,
+  kind: TimelineClip['kind'] = 'video',
+): TimelineClip {
+  return { id, mediaId: `media-${id}`, kind, start, trimStart, trimEnd };
+}
+
+// Track chính: A (0–5), B (5–12); track phủ: C (2–4) và D (8–10).
+function sampleTracks(): TimelineTrack[] {
+  return [
+    { id: mainTimelineTrackId, clips: [clip('a', 0, 0, 5), clip('b', 5, 2, 9)], muted: false },
+    { id: 'overlay', clips: [clip('c', 2, 0, 2), clip('d', 8, 10, 12)], muted: false },
+  ];
+}
+
+const starts = (track: TimelineTrack | undefined) =>
+  track?.clips.map((item) => [item.id, item.start]);
+
+describe('tạo clip', () => {
+  it('ảnh mặc định dài 5 giây, video lấy thời lượng thật', () => {
+    expect(createTimelineClip('image', 'image', null)).toMatchObject({
+      kind: 'image',
+      trimStart: 0,
+      trimEnd: 5,
+    });
+    expect(createTimelineClip('video', 'video', 12.5)).toMatchObject({
+      kind: 'video',
+      trimEnd: 12.5,
+    });
+    expect(createTimelineClip('video', 'video', null)).toBeNull();
+  });
+});
+
+describe('thêm clip', () => {
+  it('track chính chèn theo thứ tự và dồn các clip phía sau', () => {
+    const tracks = addTimelineClip(
+      sampleTracks(),
+      clip('n', 0, 0, 3),
+      { kind: 'main', index: 1 },
+      'new',
+    );
+
+    expect(starts(tracks[0])).toEqual([
+      ['a', 0],
+      ['n', 5],
+      ['b', 8],
+    ]);
+  });
+
+  it('track phủ đặt đúng vị trí thả, giữ khoảng trống', () => {
+    const tracks = addTimelineClip(
+      sampleTracks(),
+      clip('n', 0, 0, 2),
+      { kind: 'track', trackId: 'overlay', start: 5 },
+      'new',
+    );
+
+    expect(starts(tracks[1])).toEqual([
+      ['c', 2],
+      ['n', 5],
+      ['d', 8],
+    ]);
+  });
+
+  it('thả đè lên clip có sẵn thì tạo track mới ngay phía trên', () => {
+    const tracks = addTimelineClip(
+      sampleTracks(),
+      clip('n', 0, 0, 2),
+      { kind: 'track', trackId: 'overlay', start: 3 },
+      'new',
+    );
+
+    expect(tracks.map((track) => track.id)).toEqual([mainTimelineTrackId, 'overlay', 'new']);
+    expect(starts(tracks[2])).toEqual([['n', 3]]);
+  });
+
+  it('thả vào vùng trên cùng thì tạo track mới trên cùng', () => {
+    const tracks = addTimelineClip(
+      sampleTracks(),
+      clip('n', 0, 0, 2),
+      { kind: 'new-track', start: 1 },
+      'top',
+    );
+
+    expect(tracks.at(-1)).toMatchObject({ id: 'top', muted: false });
+    expect(getTimelineTracksDuration(tracks)).toBe(12);
+  });
+});
+
+describe('di chuyển clip', () => {
+  it('kéo clip phủ cuối cùng xuống track chính thì track phủ rỗng tự mất', () => {
+    const onlyOverlay = [
+      { id: mainTimelineTrackId, clips: [clip('a', 0, 0, 5)], muted: false },
+      { id: 'overlay', clips: [clip('c', 2, 0, 2)], muted: false },
+    ];
+    const tracks = moveTimelineClip(onlyOverlay, 'c', { kind: 'main', index: 0 }, 'new');
+
+    expect(tracks?.map((track) => track.id)).toEqual([mainTimelineTrackId]);
+    expect(starts(tracks?.[0])).toEqual([
+      ['c', 0],
+      ['a', 2],
+    ]);
+  });
+
+  it('kéo clip khỏi track chính thì các clip còn lại dồn lên', () => {
+    const tracks = moveTimelineClip(sampleTracks(), 'a', { kind: 'new-track', start: 20 }, 'new');
+
+    expect(starts(tracks?.[0])).toEqual([['b', 0]]);
+    expect(starts(tracks?.[2])).toEqual([['a', 20]]);
+  });
+
+  it('đổi vị trí trong cùng track phủ không bị coi là đè lên chính nó', () => {
+    const tracks = moveTimelineClip(
+      sampleTracks(),
+      'c',
+      { kind: 'track', trackId: 'overlay', start: 2.5 },
+      'new',
+    );
+
+    expect(tracks).toHaveLength(2);
+    expect(starts(tracks?.[1])).toEqual([
+      ['c', 2.5],
+      ['d', 8],
+    ]);
+  });
+});
+
+describe('cắt mép', () => {
+  it('track phủ: kéo mép trái thì mép trái chạy, mép phải đứng yên, không đè clip trước', () => {
+    const tracks = trimTimelineTrackClip(sampleTracks(), 'd', 'start', 11, 60);
+    const extended = trimTimelineTrackClip(sampleTracks(), 'd', 'start', 0, 60);
+
+    expect(tracks[1]?.clips[1]).toMatchObject({ start: 9, trimStart: 11, trimEnd: 12 });
+    // Mép trái kéo ra ngoài dừng ở cuối clip C (giây 4).
+    expect(extended[1]?.clips[1]).toMatchObject({ start: 4, trimStart: 6 });
+  });
+
+  it('track phủ: kéo mép phải không vượt qua clip phía sau', () => {
+    const tracks = trimTimelineTrackClip(sampleTracks(), 'c', 'end', 20, 60);
+
+    expect(tracks[1]?.clips[0]).toMatchObject({ start: 2, trimEnd: 6 });
+  });
+
+  it('track chính: kéo mép trái chưa dồn ngay, thả chuột mới dồn', () => {
+    const dragging = trimTimelineTrackClip(sampleTracks(), 'b', 'start', 4, 60);
+
+    expect(starts(dragging[0])).toEqual([
+      ['a', 0],
+      ['b', 7],
+    ]);
+    expect(starts(finishTimelineTrim(dragging)[0])).toEqual([
+      ['a', 0],
+      ['b', 5],
+    ]);
+  });
+
+  it('track chính: kéo mép phải dồn các clip phía sau ngay', () => {
+    const tracks = trimTimelineTrackClip(sampleTracks(), 'a', 'end', 3, 60);
+
+    expect(starts(tracks[0])).toEqual([
+      ['a', 0],
+      ['b', 3],
+    ]);
+  });
+
+  it('mép phải kéo trên track chính không lấy clip sau làm mốc hút vì chúng dồn theo', () => {
+    expect(getTimelineTrimSnapTargets(sampleTracks(), 'a', 'end', 7)).not.toContain(12);
+    expect(getTimelineTrimSnapTargets(sampleTracks(), 'c', 'start', 7)).toEqual(
+      expect.arrayContaining([7, 0, 5, 12, 8, 10]),
+    );
+  });
+});
+
+describe('tách và xóa', () => {
+  it('tách clip phủ giữ đúng vị trí hai nửa', () => {
+    const tracks = splitTimelineTrackClip(sampleTracks(), 'd', 11, 'left', 'right');
+
+    expect(
+      tracks?.[1]?.clips.map((item) => [item.id, item.start, item.trimStart, item.trimEnd]),
+    ).toEqual([
+      ['c', 2, 0, 2],
+      ['left', 8, 10, 11],
+      ['right', 9, 11, 12],
+    ]);
+  });
+
+  it('xóa phần bên trái trên track phủ giữ mép phải, trên track chính thì dồn', () => {
+    const overlay = removeTimelineClipSide(sampleTracks(), 'd', 'left', 11);
+    const main = removeTimelineClipSide(sampleTracks(), 'b', 'left', 4);
+
+    expect(overlay?.[1]?.clips[1]).toMatchObject({ start: 9, trimStart: 11 });
+    expect(main?.[0]?.clips[1]).toMatchObject({ start: 5, trimStart: 4 });
+  });
+
+  it('xóa clip phủ để lại khoảng trống, xóa clip chính thì dồn', () => {
+    expect(starts(deleteTimelineTrackClip(sampleTracks(), 'c')[1])).toEqual([['d', 8]]);
+    expect(starts(deleteTimelineTrackClip(sampleTracks(), 'a')[0])).toEqual([['b', 0]]);
+  });
+
+  it('chọn clip để cắt: ưu tiên clip đang chọn, rồi track chính', () => {
+    expect(getTimelineCutTarget(sampleTracks(), 3, 'c')?.clip.id).toBe('c');
+    expect(getTimelineCutTarget(sampleTracks(), 3, null)?.clip.id).toBe('a');
+    expect(getTimelineCutTarget(sampleTracks(), 3, 'd')?.clip.id).toBe('a');
+    expect(getTimelineCutTarget(sampleTracks(), 5, null)).toBeNull();
+  });
+});
+
+describe('làm phẳng track để phát', () => {
+  it('mỗi khoảng thời gian hiện clip của track cao nhất, clip bị che được chia đoạn', () => {
+    const segments = flattenTimelineTracks(sampleTracks());
+
+    expect(
+      segments.map((segment) => [
+        segment.clipId,
+        segment.start,
+        segment.trimStart,
+        segment.trimEnd,
+      ]),
+    ).toEqual([
+      ['a', 0, 0, 2],
+      ['c', 2, 0, 2],
+      ['a', 4, 4, 5],
+      ['b', 5, 2, 5],
+      ['d', 8, 10, 12],
+      ['b', 10, 7, 9],
+    ]);
+  });
+
+  it('chỗ không có clip nào là khoảng trống', () => {
+    const tracks = addTimelineClip(
+      createTimelineTracks(),
+      clip('x', 0, 0, 2),
+      { kind: 'new-track', start: 3 },
+      'top',
+    );
+    const segments = flattenTimelineTracks(tracks);
+
+    expect(
+      segments.map((segment) => [segment.kind, segment.start, segment.trimEnd - segment.trimStart]),
+    ).toEqual([
+      ['gap', 0, 3],
+      ['video', 3, 2],
+    ]);
+  });
+
+  it('tắt tiếng track không làm đổi cấu trúc phát', () => {
+    const before = flattenTimelineTracks(sampleTracks());
+    const after = flattenTimelineTracks(toggleTimelineTrackMute(sampleTracks(), 'overlay'));
+
+    expect(after.find((segment) => segment.clipId === 'c')?.muted).toBe(true);
+    expect(areTimelineSegmentsEquivalent(before, after)).toBe(true);
+  });
+});

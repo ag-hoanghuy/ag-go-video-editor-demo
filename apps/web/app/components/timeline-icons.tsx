@@ -131,3 +131,23 @@ export function FitTimelineIcon() {
     </TimelineIcon>
   );
 }
+
+export function SpeakerIcon() {
+  return (
+    <TimelineIcon>
+      <path d="M3 7v4h3l4 3.5v-11L6 7z" />
+      <path d="M12.5 6.5a3.5 3.5 0 0 1 0 5" />
+      <path d="M14.5 4.5a6.4 6.4 0 0 1 0 9" />
+    </TimelineIcon>
+  );
+}
+
+export function SpeakerMutedIcon() {
+  return (
+    <TimelineIcon>
+      <path d="M3 7v4h3l4 3.5v-11L6 7z" />
+      <path d="m12.5 7 4 4" />
+      <path d="m16.5 7-4 4" />
+    </TimelineIcon>
+  );
+}

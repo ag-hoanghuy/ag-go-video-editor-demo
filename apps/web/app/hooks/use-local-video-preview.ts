@@ -10,7 +10,16 @@ import {
   getTimelineTimeFromPlaybackSource,
   hasReachedTimelineClipEnd,
 } from '../lib/timeline-playback';
-import { getTimelineDuration, type TimelineClip } from '../lib/timeline';
+import {
+  clampTimelineTime,
+  getTimelineClipDuration,
+  getTimelineClipStart,
+  getTimelineDuration,
+} from '../lib/timeline';
+import {
+  areTimelineSegmentsEquivalent,
+  type TimelinePlaybackSegment,
+} from '../lib/timeline-tracks';
 import { runWithStallWatchdog, VideoStallError } from '../lib/video-stall-watchdog';
 
 export type PreviewControlMode = 'library' | 'timeline';
@@ -25,7 +34,8 @@ export interface LocalVideoPreviewTarget {
 }
 
 export interface UseLocalVideoPreviewOptions {
-  clips: TimelineClip[];
+  // Chuỗi đoạn phát đã làm phẳng từ các track: video, ảnh hoặc khoảng trống.
+  clips: TimelinePlaybackSegment[];
   currentTimelineTime: number;
   isPlaying: boolean;
   mediaItems: LocalMediaItem[];
@@ -40,11 +50,18 @@ interface PreviewPlayerSlot {
   objectUrl: string | null;
 }
 
+// Đoạn ảnh/khoảng trống không có video nên chạy theo đồng hồ.
+interface PlaybackClock {
+  startedAt: number;
+  startTimelineTime: number;
+}
+
 interface PlaybackContext {
   clipId: string;
   clipIndex: number;
   generation: number;
   playerIndex: PreviewPlayerIndex;
+  clock: PlaybackClock | null;
 }
 
 interface PreparedPlayer {
@@ -75,6 +92,7 @@ interface ScrubSourceContext {
 }
 
 const sourceTimeTolerance = 0.0005;
+const clockSegmentEndEpsilon = 0.001;
 const videoStallTimeoutMs = 2000;
 const maximumVideoStallReloads = 2;
 
@@ -191,6 +209,14 @@ function releaseVideo(video: HTMLVideoElement): void {
   video.pause();
   video.removeAttribute('src');
   video.load();
+}
+
+function isClockSegment(segment: TimelinePlaybackSegment): boolean {
+  return segment.kind !== 'video';
+}
+
+function getClockTimelineTime(clock: PlaybackClock): number {
+  return clock.startTimelineTime + (performance.now() - clock.startedAt) / 1000;
 }
 
 function getPlaybackErrorMessage(error: unknown): string {
@@ -354,7 +380,7 @@ export function useLocalVideoPreview(
     [getPlayer],
   );
 
-  const findMedia = useCallback((mediaId: string) => {
+  const findMedia = useCallback((mediaId: string | null) => {
     return optionsRef.current.mediaItems.find((media) => media.id === mediaId) ?? null;
   }, []);
 
@@ -366,7 +392,7 @@ export function useLocalVideoPreview(
       new Map(mediaItems.map((media) => [media.id, media.duration])),
     );
 
-    if (!position) {
+    if (!position || isClockSegment(position.clip)) {
       return null;
     }
 
@@ -574,7 +600,12 @@ export function useLocalVideoPreview(
 
       const target = deriveTimelineScrubTarget(timelineTime);
 
+      // Kéo qua ảnh hoặc khoảng trống: không có video để tua, chỉ dời playhead.
       if (!target) {
+        latestScrubTargetRef.current = null;
+        updateScrubTimelineTime(
+          clampTimelineTime(timelineTime, getTimelineDuration(optionsRef.current.clips)),
+        );
         return;
       }
 
@@ -635,14 +666,9 @@ export function useLocalVideoPreview(
         context.clipIndex,
       );
 
-      if (!nextPosition) {
-        preloadedClipRef.current = null;
-        return;
-      }
+      const media = nextPosition ? findMedia(nextPosition.clip.mediaId) : null;
 
-      const media = findMedia(nextPosition.clip.mediaId);
-
-      if (!media) {
+      if (!nextPosition || isClockSegment(nextPosition.clip) || !media) {
         preloadedClipRef.current = null;
         return;
       }
@@ -682,7 +708,7 @@ export function useLocalVideoPreview(
 
       video?.pause();
 
-      if (video && finalPosition?.clip.id === context.clipId) {
+      if (video && !context.clock && finalPosition?.clip.id === context.clipId) {
         video.currentTime = finalPosition.sourceTime;
       }
 
@@ -724,6 +750,22 @@ export function useLocalVideoPreview(
 
       optionsRef.current.onTimelineTimeChange(nextPosition.clipStart);
 
+      if (isClockSegment(nextPosition.clip)) {
+        const clockContext: PlaybackContext = {
+          clipId: nextPosition.clip.id,
+          clipIndex: nextPosition.clipIndex,
+          generation: context.generation,
+          playerIndex: context.playerIndex,
+          clock: { startedAt: performance.now(), startTimelineTime: nextPosition.clipStart },
+        };
+
+        preloadedClipRef.current = null;
+        playbackContextRef.current = clockContext;
+        preloadNextClip(clockContext, controller.signal);
+        schedulePlaybackFrameRef.current();
+        return;
+      }
+
       const preloadedClip = preloadedClipRef.current;
       const preparation =
         preloadedClip?.generation === context.generation &&
@@ -763,11 +805,13 @@ export function useLocalVideoPreview(
             clipIndex: nextPosition.clipIndex,
             generation: context.generation,
             playerIndex: prepared.playerIndex,
+            clock: null,
           };
 
           preloadedClipRef.current = null;
           playbackContextRef.current = nextContext;
           showPlayer(prepared.playerIndex);
+          prepared.video.muted = nextPosition.clip.muted;
           await prepared.video.play();
 
           if (
@@ -810,13 +854,36 @@ export function useLocalVideoPreview(
         return;
       }
 
+      const { clips } = optionsRef.current;
+      const clip = clips[context.clipIndex];
       const video = getPlayer(context.playerIndex);
-      const clip = optionsRef.current.clips[context.clipIndex];
 
-      if (!video || !clip || clip.id !== context.clipId) {
+      if (!clip || clip.id !== context.clipId || (!context.clock && !video)) {
         stopPlaybackWithError(new Error('Dòng thời gian đã thay đổi.'), context.generation);
         return;
       }
+
+      if (context.clock) {
+        const clipEnd =
+          getTimelineClipStart(clips, context.clipIndex) + getTimelineClipDuration(clip);
+        const timelineTime = getClockTimelineTime(context.clock);
+
+        if (timelineTime >= clipEnd - clockSegmentEndEpsilon) {
+          transitionToNextClipRef.current(context);
+          return;
+        }
+
+        optionsRef.current.onTimelineTimeChange(timelineTime);
+        schedulePlaybackFrameRef.current();
+        return;
+      }
+
+      if (!video) {
+        return;
+      }
+
+      // Bật/tắt tiếng track trong lúc phát áp dụng ngay, không cần dừng.
+      video.muted = clip.muted;
 
       // Proxy có thể ngắn hơn file gốc vài mili giây; phát hết proxy cũng coi như tới cuối clip.
       if (hasReachedTimelineClipEnd(clip, video.currentTime) || video.ended) {
@@ -871,7 +938,13 @@ export function useLocalVideoPreview(
     resetTimelineScrub(true);
     const context = playbackContextRef.current;
 
-    if (context && generationRef.current === context.generation) {
+    if (context?.clock && generationRef.current === context.generation) {
+      pausedTimelineTime = clampTimelineTime(
+        getClockTimelineTime(context.clock),
+        getTimelineDuration(optionsRef.current.clips),
+      );
+      optionsRef.current.onTimelineTimeChange(pausedTimelineTime);
+    } else if (context && generationRef.current === context.generation) {
       const video = getPlayer(context.playerIndex);
 
       if (video) {
@@ -960,16 +1033,32 @@ export function useLocalVideoPreview(
     const generation = invalidateAsyncOperations();
     const controller = new AbortController();
     asyncControllerRef.current = controller;
+    optionsRef.current.onPlaybackError(null);
+    optionsRef.current.onTimelineTimeChange(position.timelineTime);
+    optionsRef.current.onIsPlayingChange(true);
+
+    if (isClockSegment(position.clip)) {
+      const clockContext: PlaybackContext = {
+        clipId: position.clip.id,
+        clipIndex: position.clipIndex,
+        generation,
+        playerIndex: activePlayerIndexRef.current,
+        clock: { startedAt: performance.now(), startTimelineTime: position.timelineTime },
+      };
+
+      playbackContextRef.current = clockContext;
+      playbackRequestedRef.current = false;
+      preloadNextClip(clockContext, controller.signal);
+      schedulePlaybackFrameRef.current();
+      return;
+    }
+
     const media = findMedia(position.clip.mediaId);
 
     if (!media) {
       stopPlaybackWithError(new Error('Không tìm thấy video của clip.'), generation);
       return;
     }
-
-    optionsRef.current.onPlaybackError(null);
-    optionsRef.current.onTimelineTimeChange(position.timelineTime);
-    optionsRef.current.onIsPlayingChange(true);
 
     try {
       const prepared = await preparePlayer(
@@ -989,10 +1078,12 @@ export function useLocalVideoPreview(
         clipIndex: position.clipIndex,
         generation,
         playerIndex: prepared.playerIndex,
+        clock: null,
       };
 
       playbackContextRef.current = context;
       showPlayer(prepared.playerIndex);
+      prepared.video.muted = position.clip.muted;
       await prepared.video.play();
 
       if (
@@ -1055,7 +1146,7 @@ export function useLocalVideoPreview(
   }, [getPlayer, mediaItems]);
 
   useEffect(() => {
-    const timelineChanged = previousClipsRef.current !== clips;
+    const timelineChanged = !areTimelineSegmentsEquivalent(previousClipsRef.current, clips);
     previousClipsRef.current = clips;
 
     if (timelineChanged && isPlaying) {
@@ -1103,6 +1194,8 @@ export function useLocalVideoPreview(
           return;
         }
 
+        // Lúc phát timeline có thể đã tắt tiếng theo track; xem trong thư viện luôn có tiếng.
+        prepared.video.muted = false;
         showPlayer(prepared.playerIndex);
       } catch {
         if (!controller.signal.aborted && generationRef.current === generation) {

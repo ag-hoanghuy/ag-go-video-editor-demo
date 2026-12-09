@@ -1,6 +1,4 @@
-import { useDroppable } from '@dnd-kit/core';
-import { horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
+import { useDndMonitor, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
 import {
   useCallback,
   useEffect,
@@ -9,11 +7,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { TimelineFilmstrip } from './timeline-filmstrip';
 import {
   DeleteIcon,
   DeleteLeftIcon,
@@ -22,6 +18,8 @@ import {
   PauseIcon,
   PlayIcon,
   RedoIcon,
+  SpeakerIcon,
+  SpeakerMutedIcon,
   SplitIcon,
   UndoIcon,
   ZoomInIcon,
@@ -29,34 +27,44 @@ import {
 } from './timeline-icons';
 import { TimelinePlayhead } from './timeline-playhead';
 import { TimelineRuler } from './timeline-ruler';
-import { TimelineTrimHandle } from './timeline-trim-handle';
-import { getTimelineClipDndId, timelineTrackDndId, type EditorDragData } from '../lib/editor-dnd';
+import { TimelineTrackClip } from './timeline-track-clip';
+import { readEditorDragData } from '../lib/editor-dnd';
 import type { FilmstripFrameManager } from '../lib/filmstrip-frame-manager';
-import { formatMediaDuration, type LocalMediaItem } from '../lib/local-media';
+import type { LocalMediaItem } from '../lib/local-media';
 import {
   clampTimelinePixelsPerSecond,
   formatTimelineTime,
-  getTimelineClipBoundaries,
   getTimelineClipDuration,
-  getTimelineClipWidth,
   getTimelineContentXFromTime,
-  getTimelineDuration,
   getTimelineFitPixelsPerSecond,
   getTimelineTimeFromContentX,
-  getTimelineTrimSnapTargets,
   getTimelineZoomRange,
   timelineEndPaddingPixels,
   type TimelineClip,
   type TimelineTrimEdge,
   type TimelineZoomRange,
 } from '../lib/timeline';
+import {
+  resolveTimelineDrop,
+  toTimelineDropTarget,
+  type TimelineDragSubject,
+  type TimelineDropPreview,
+} from '../lib/timeline-drop';
+import {
+  defaultImageClipDuration,
+  findTimelineClip,
+  getAllTimelineClips,
+  getTimelineMoveSnapTargets,
+  getTimelineTracksDuration,
+  getTimelineTrimSnapTargets,
+  type TimelineDropTarget,
+  type TimelineTrack,
+} from '../lib/timeline-tracks';
 
 interface EditorTimelineProps {
-  clips: TimelineClip[];
-  trimOriginClips: TimelineClip[] | null;
+  tracks: TimelineTrack[];
   mediaItems: LocalMediaItem[];
   selectedClipId: string | null;
-  mediaDropIndex: number | null;
   filmstripManager: FilmstripFrameManager;
   currentTimelineTime: number;
   fitRequestVersion: number;
@@ -69,6 +77,8 @@ interface EditorTimelineProps {
   onDeleteLeft: () => void;
   onDeleteRight: () => void;
   onDeleteSelectedClip: () => void;
+  onDropMedia: (mediaId: string, target: TimelineDropTarget) => void;
+  onMoveClip: (clipId: string, target: TimelineDropTarget) => void;
   onRedo: () => void;
   onSeek: (time: number) => void;
   onScrubStart: () => void;
@@ -87,16 +97,16 @@ interface EditorTimelineProps {
   ) => void;
   onTrimStart: (clip: TimelineClip) => void;
   onTogglePlayback: () => void;
+  onToggleTrackMute: (trackId: string) => void;
   onUndo: () => void;
 }
 
-interface TimelineClipVisualProps {
-  clip: TimelineClip;
-  clipWidth: number;
-  filmstripManager: FilmstripFrameManager;
-  media: LocalMediaItem;
-  isSelected?: boolean;
-  scrollRoot: HTMLDivElement | null;
+interface TimelineDragSession {
+  type: 'media' | 'timeline-clip';
+  id: string;
+  subject: TimelineDragSubject;
+  activatorX: number;
+  activatorY: number;
 }
 
 interface PendingZoomScroll {
@@ -109,111 +119,7 @@ const zoomSliderSteps = 1000;
 const zoomButtonFactor = 1.5;
 const wheelZoomSensitivity = 0.002;
 const playbackFollowMargin = 48;
-
-function TimelineClipVisual({
-  clip,
-  clipWidth,
-  filmstripManager,
-  media,
-  isSelected = false,
-  scrollRoot,
-}: TimelineClipVisualProps) {
-  return (
-    <div className={`timeline-clip-visual${isSelected ? ' timeline-clip-selected' : ''}`}>
-      <TimelineFilmstrip
-        clip={clip}
-        clipWidth={clipWidth}
-        media={media}
-        manager={filmstripManager}
-        scrollRoot={scrollRoot}
-      />
-      <div className="timeline-clip-copy">
-        <strong>{media.name}</strong>
-        <span>{formatMediaDuration(getTimelineClipDuration(clip))}</span>
-      </div>
-    </div>
-  );
-}
-
-function SortableTimelineClip({
-  clip,
-  clipStart,
-  filmstripManager,
-  media,
-  isSelected,
-  pixelsPerSecond,
-  trimOffsetPixels,
-  getSnapTargets,
-  onSelect,
-  onTrimCancel,
-  onTrimCommit,
-  onTrim,
-  onTrimStart,
-  scrollRoot,
-}: {
-  clip: TimelineClip;
-  clipStart: number;
-  filmstripManager: FilmstripFrameManager;
-  media: LocalMediaItem;
-  isSelected: boolean;
-  pixelsPerSecond: number;
-  trimOffsetPixels: number;
-  getSnapTargets: (edge: TimelineTrimEdge) => number[];
-  onSelect: (clip: TimelineClip) => void;
-  onTrimCancel: EditorTimelineProps['onTrimCancel'];
-  onTrimCommit: EditorTimelineProps['onTrimCommit'];
-  onTrim: EditorTimelineProps['onTrimClip'];
-  onTrimStart: EditorTimelineProps['onTrimStart'];
-  scrollRoot: HTMLDivElement | null;
-}) {
-  const dragData = { type: 'timeline-clip', clipId: clip.id } satisfies EditorDragData;
-  const { attributes, isDragging, listeners, setNodeRef, transform, transition } = useSortable({
-    id: getTimelineClipDndId(clip.id),
-    data: dragData,
-  });
-  const clipWidth = getTimelineClipWidth(clip, pixelsPerSecond);
-  // Khi kéo mép trái, dời clip theo phần đã cắt để mép phải và các clip sau đứng yên; thả chuột mới dồn.
-  const style: CSSProperties = {
-    width: clipWidth,
-    marginLeft: trimOffsetPixels,
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-  const trimHandleProps = {
-    clip,
-    clipStart,
-    mediaDuration: media.duration ?? clip.trimEnd,
-    pixelsPerSecond,
-    getSnapTargets,
-    onTrimCancel,
-    onTrimCommit,
-    onTrimStart,
-    onTrim,
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      className={`timeline-clip${isSelected ? ' timeline-clip-selected-container' : ''}${isDragging ? ' timeline-clip-dragging' : ''}`}
-      style={style}
-      aria-label={`${media.name}, ${formatMediaDuration(getTimelineClipDuration(clip))}`}
-      onClick={() => onSelect(clip)}
-      {...attributes}
-      {...listeners}
-    >
-      <TimelineClipVisual
-        clip={clip}
-        clipWidth={clipWidth}
-        filmstripManager={filmstripManager}
-        media={media}
-        isSelected={isSelected}
-        scrollRoot={scrollRoot}
-      />
-      <TimelineTrimHandle edge="start" {...trimHandleProps} />
-      <TimelineTrimHandle edge="end" {...trimHandleProps} />
-    </div>
-  );
-}
+const dropSnapThresholdPixels = 8;
 
 function TimelineToolButton({
   label,
@@ -272,11 +178,9 @@ function getZoomFromSliderValue(value: number, range: TimelineZoomRange): number
 }
 
 export function EditorTimeline({
-  clips,
-  trimOriginClips,
+  tracks,
   mediaItems,
   selectedClipId,
-  mediaDropIndex,
   filmstripManager,
   currentTimelineTime,
   fitRequestVersion,
@@ -289,6 +193,8 @@ export function EditorTimeline({
   onDeleteLeft,
   onDeleteRight,
   onDeleteSelectedClip,
+  onDropMedia,
+  onMoveClip,
   onRedo,
   onSeek,
   onScrubStart,
@@ -302,15 +208,20 @@ export function EditorTimeline({
   onTrimClip,
   onTrimStart,
   onTogglePlayback,
+  onToggleTrackMute,
   onUndo,
 }: EditorTimelineProps) {
-  const { isOver, setNodeRef } = useDroppable({ id: timelineTrackDndId });
+  const [dropPreview, setDropPreview] = useState<TimelineDropPreview | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const [availableWidth, setAvailableWidth] = useState(0);
   const [zoomPixelsPerSecond, setZoomPixelsPerSecond] = useState<number | null>(null);
   const [appliedFitRequestVersion, setAppliedFitRequestVersion] = useState(fitRequestVersion);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
+  const trackHeadersRef = useRef<HTMLDivElement>(null);
+  const newTrackZoneRef = useRef<HTMLDivElement>(null);
+  const laneElementsRef = useRef(new Map<string, HTMLDivElement>());
+  const dragSessionRef = useRef<TimelineDragSession | null>(null);
   const pendingZoomScrollRef = useRef<PendingZoomScroll | null>(null);
   const mediaById = useMemo(
     () => new Map(mediaItems.map((media) => [media.id, media])),
@@ -320,8 +231,10 @@ export function EditorTimeline({
     scrollAreaRef.current = element;
     setScrollRoot(element);
   }, []);
-  const timelineDuration = getTimelineDuration(clips);
-  const hasClips = clips.length > 0;
+  const timelineDuration = getTimelineTracksDuration(tracks);
+  const hasClips = getAllTimelineClips(tracks).length > 0;
+  // Track cao nhất vẽ trên cùng như CapCut; track chính luôn ở dưới.
+  const displayTracks = tracks.map((track, index) => ({ track, index })).reverse();
   const fitPixelsPerSecond = getTimelineFitPixelsPerSecond(
     hasClips ? timelineDuration : emptyTimelineDuration,
     availableWidth,
@@ -342,17 +255,11 @@ export function EditorTimeline({
     availableWidth,
     timelineDuration * pixelsPerSecond + timelineEndPaddingPixels,
   );
-  const clipBoundaries = getTimelineClipBoundaries(clips);
   const playheadX = getTimelineContentXFromTime(
     currentTimelineTime,
     timelineDuration,
     pixelsPerSecond,
   );
-  const insertionOffset =
-    mediaDropIndex === null
-      ? null
-      : (clipBoundaries[Math.min(Math.max(0, mediaDropIndex), clips.length)] ?? 0) *
-        pixelsPerSecond;
 
   useEffect(() => {
     if (!scrollRoot || typeof ResizeObserver === 'undefined') {
@@ -479,7 +386,146 @@ export function EditorTimeline({
   };
 
   const getTrimSnapTargets = (clipId: string, edge: TimelineTrimEdge) =>
-    getTimelineTrimSnapTargets(clips, clipId, edge, currentTimelineTime);
+    getTimelineTrimSnapTargets(tracks, clipId, edge, currentTimelineTime);
+
+  const attachLane = (trackId: string) => (element: HTMLDivElement | null) => {
+    if (element) {
+      laneElementsRef.current.set(trackId, element);
+    } else {
+      laneElementsRef.current.delete(trackId);
+    }
+  };
+
+  const resolveDropAt = (session: TimelineDragSession, clientX: number, clientY: number) => {
+    const scrollArea = scrollAreaRef.current;
+    const newTrackZone = newTrackZoneRef.current;
+
+    if (!scrollArea || !newTrackZone) {
+      return null;
+    }
+
+    const area = scrollArea.getBoundingClientRect();
+
+    if (
+      clientX < area.left ||
+      clientX > area.right ||
+      clientY < area.top ||
+      clientY > area.bottom
+    ) {
+      return null;
+    }
+
+    return resolveTimelineDrop({
+      tracks,
+      lanes: [...laneElementsRef.current].map(([trackId, element]) => {
+        const lane = element.getBoundingClientRect();
+        return { trackId, top: lane.top, bottom: lane.bottom };
+      }),
+      newTrackZoneBottom: newTrackZone.getBoundingClientRect().bottom,
+      pointerTime: getContentXAtClientX(clientX) / pixelsPerSecond,
+      pointerY: clientY,
+      subject: session.subject,
+      snapTargets: getTimelineMoveSnapTargets(
+        tracks,
+        session.type === 'timeline-clip' ? session.id : null,
+        currentTimelineTime,
+      ),
+      snapThresholdSeconds: dropSnapThresholdPixels / pixelsPerSecond,
+    });
+  };
+
+  const getDragPointer = (event: DragMoveEvent) => {
+    const session = dragSessionRef.current;
+    return session
+      ? { x: session.activatorX + event.delta.x, y: session.activatorY + event.delta.y }
+      : null;
+  };
+
+  const startDragSession = (event: DragStartEvent) => {
+    const data = readEditorDragData(event.active.data.current);
+    const activator = event.activatorEvent;
+
+    if (!data || !(activator instanceof MouseEvent)) {
+      return;
+    }
+
+    if (data.type === 'media') {
+      const media = mediaItems.find((item) => item.id === data.mediaId);
+      const duration = media?.kind === 'image' ? defaultImageClipDuration : media?.duration;
+
+      if (!duration) {
+        return;
+      }
+
+      dragSessionRef.current = {
+        type: 'media',
+        id: data.mediaId,
+        subject: { clipId: null, duration, grabOffset: 0 },
+        activatorX: activator.clientX,
+        activatorY: activator.clientY,
+      };
+      return;
+    }
+
+    const clip = findTimelineClip(tracks, data.clipId)?.clip;
+
+    if (clip) {
+      dragSessionRef.current = {
+        type: 'timeline-clip',
+        id: clip.id,
+        subject: {
+          clipId: clip.id,
+          duration: getTimelineClipDuration(clip),
+          grabOffset: getContentXAtClientX(activator.clientX) / pixelsPerSecond - clip.start,
+        },
+        activatorX: activator.clientX,
+        activatorY: activator.clientY,
+      };
+    }
+  };
+
+  const finishDragSession = (event: DragMoveEvent) => {
+    const session = dragSessionRef.current;
+    const pointer = getDragPointer(event);
+    dragSessionRef.current = null;
+    setDropPreview(null);
+
+    const preview = session && pointer ? resolveDropAt(session, pointer.x, pointer.y) : null;
+
+    if (!session || !preview) {
+      return;
+    }
+
+    if (session.type === 'media') {
+      onDropMedia(session.id, toTimelineDropTarget(preview));
+    } else {
+      onMoveClip(session.id, toTimelineDropTarget(preview));
+    }
+  };
+
+  useDndMonitor({
+    onDragStart: startDragSession,
+    onDragMove: (event) => {
+      const session = dragSessionRef.current;
+      const pointer = getDragPointer(event);
+      setDropPreview(session && pointer ? resolveDropAt(session, pointer.x, pointer.y) : null);
+    },
+    onDragEnd: finishDragSession,
+    onDragCancel: () => {
+      dragSessionRef.current = null;
+      setDropPreview(null);
+    },
+  });
+
+  const renderDropGhost = (start: number, duration: number, createsTrack: boolean) => (
+    <span
+      className={`timeline-drop-ghost${createsTrack ? ' timeline-drop-ghost-new-track' : ''}`}
+      style={{ left: start * pixelsPerSecond, width: duration * pixelsPerSecond }}
+      aria-hidden="true"
+    >
+      {createsTrack ? 'Track mới' : null}
+    </span>
+  );
 
   return (
     <section className="timeline-shell" aria-label="Dòng thời gian">
@@ -599,11 +645,38 @@ export function EditorTimeline({
       </div>
 
       <div className="timeline-content-shell">
-        <div className="timeline-track-label">
-          <span aria-hidden="true">▣</span>
-          <strong>Video 1</strong>
+        <div className="timeline-track-headers">
+          <div className="timeline-track-headers-ruler" aria-hidden="true" />
+          <div ref={trackHeadersRef} className="timeline-track-headers-rows">
+            <div className="timeline-new-track-header" aria-hidden="true" />
+            {displayTracks.map(({ track, index }) => (
+              <div
+                key={track.id}
+                className={`timeline-track-header${index === 0 ? ' timeline-track-header-main' : ''}`}
+              >
+                <button
+                  className={`timeline-track-mute${track.muted ? ' timeline-track-mute-active' : ''}`}
+                  type="button"
+                  aria-pressed={track.muted}
+                  aria-label={track.muted ? 'Bật tiếng track' : 'Tắt tiếng track'}
+                  title={track.muted ? 'Bật tiếng track' : 'Tắt tiếng track'}
+                  onClick={() => onToggleTrackMute(track.id)}
+                >
+                  {track.muted ? <SpeakerMutedIcon /> : <SpeakerIcon />}
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
-        <div ref={attachScrollArea} className="timeline-scroll-area">
+        <div
+          ref={attachScrollArea}
+          className="timeline-scroll-area"
+          onScroll={(event) => {
+            if (trackHeadersRef.current) {
+              trackHeadersRef.current.scrollTop = event.currentTarget.scrollTop;
+            }
+          }}
+        >
           <div
             ref={scrollContentRef}
             className="timeline-scroll-content"
@@ -620,61 +693,69 @@ export function EditorTimeline({
               onScrubCancel={onScrubCancel}
             />
             <div
-              ref={setNodeRef}
-              className={`timeline-track-surface${isOver ? ' timeline-track-surface-over' : ''}`}
+              ref={newTrackZoneRef}
+              className={`timeline-new-track-zone${dropPreview?.kind === 'new-track' ? ' timeline-new-track-zone-over' : ''}`}
             >
-              {hasClips ? (
-                <SortableContext
-                  items={clips.map((clip) => getTimelineClipDndId(clip.id))}
-                  strategy={horizontalListSortingStrategy}
-                >
-                  <div className="timeline-clips" role="list">
-                    {clips.map((clip, clipIndex) => {
-                      const media = mediaById.get(clip.mediaId);
-                      const originClip = trimOriginClips?.find((item) => item.id === clip.id);
-                      const trimOffsetPixels = originClip
-                        ? (clip.trimStart - originClip.trimStart) * pixelsPerSecond
-                        : 0;
-
-                      return media ? (
-                        <SortableTimelineClip
-                          key={clip.id}
-                          clip={clip}
-                          clipStart={clipBoundaries[clipIndex] ?? 0}
-                          filmstripManager={filmstripManager}
-                          media={media}
-                          isSelected={clip.id === selectedClipId}
-                          pixelsPerSecond={pixelsPerSecond}
-                          trimOffsetPixels={trimOffsetPixels}
-                          getSnapTargets={(edge) => getTrimSnapTargets(clip.id, edge)}
-                          onSelect={onSelectClip}
-                          onTrimCancel={onTrimCancel}
-                          onTrimCommit={onTrimCommit}
-                          onTrim={onTrimClip}
-                          onTrimStart={onTrimStart}
-                          scrollRoot={scrollRoot}
-                        />
-                      ) : null;
-                    })}
-                  </div>
-                </SortableContext>
-              ) : (
-                <div className="empty-video-track">
-                  <span aria-hidden="true">＋</span>
-                  <div>
-                    <strong>Kéo video từ Thư viện xuống đây để bắt đầu.</strong>
-                    <p>Video sẽ được nối liền nhau theo thứ tự thả.</p>
-                  </div>
-                </div>
-              )}
-              {insertionOffset !== null ? (
-                <span
-                  className="timeline-drop-indicator"
-                  style={{ left: insertionOffset }}
-                  aria-hidden="true"
-                />
-              ) : null}
+              {dropPreview?.kind === 'new-track'
+                ? renderDropGhost(dropPreview.start, dropPreview.duration, false)
+                : null}
             </div>
+            {displayTracks.map(({ track, index }) => (
+              <div
+                key={track.id}
+                ref={attachLane(track.id)}
+                className={`timeline-lane${index === 0 ? ' timeline-lane-main' : ''}${
+                  dropPreview?.kind === 'track' && dropPreview.trackId === track.id
+                    ? ' timeline-lane-over'
+                    : ''
+                }`}
+              >
+                {track.clips.map((clip) => {
+                  const media = mediaById.get(clip.mediaId);
+
+                  return media ? (
+                    <TimelineTrackClip
+                      key={clip.id}
+                      clip={clip}
+                      media={media}
+                      filmstripManager={filmstripManager}
+                      isSelected={clip.id === selectedClipId}
+                      pixelsPerSecond={pixelsPerSecond}
+                      scrollRoot={scrollRoot}
+                      getSnapTargets={(edge) => getTrimSnapTargets(clip.id, edge)}
+                      onSelect={onSelectClip}
+                      onTrimCancel={onTrimCancel}
+                      onTrimCommit={onTrimCommit}
+                      onTrim={onTrimClip}
+                      onTrimStart={onTrimStart}
+                    />
+                  ) : null;
+                })}
+                {index === 0 && !hasClips ? (
+                  <div className="empty-video-track">
+                    <span aria-hidden="true">＋</span>
+                    <div>
+                      <strong>Kéo video hoặc ảnh từ Thư viện xuống đây để bắt đầu.</strong>
+                      <p>Thả lên phía trên để tạo track phủ.</p>
+                    </div>
+                  </div>
+                ) : null}
+                {index === 0 && dropPreview?.kind === 'main' ? (
+                  <span
+                    className="timeline-drop-indicator"
+                    style={{ left: dropPreview.time * pixelsPerSecond }}
+                    aria-hidden="true"
+                  />
+                ) : null}
+                {dropPreview?.kind === 'track' && dropPreview.trackId === track.id
+                  ? renderDropGhost(
+                      dropPreview.start,
+                      dropPreview.duration,
+                      dropPreview.createsTrack,
+                    )
+                  : null}
+              </div>
+            ))}
             {hasClips ? (
               <TimelinePlayhead
                 currentTime={currentTimelineTime}

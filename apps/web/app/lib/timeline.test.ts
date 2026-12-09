@@ -1,31 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampTimelinePixelsPerSecond,
-  deleteTimelineClip,
   formatTimelineRulerLabel,
-  getTimelineClipBoundaries,
   getTimelineContentXFromTime,
-  getTimelineCutPosition,
-  getTimelineDuration,
   getTimelineFitPixelsPerSecond,
   getTimelinePositionAtTime,
   getTimelineRulerInterval,
   getTimelineRulerMarks,
   getTimelineSecondsFromPixelDelta,
   getTimelineTimeFromContentX,
-  getTimelineTrimSnapTargets,
   getTimelineZoomRange,
   maximumTimelinePixelsPerSecond,
   minimumTimelineClipDuration,
-  removeTimelineClipSide,
   snapTimelineTime,
-  splitTimelineClip,
   timelineEndPaddingPixels,
   trimTimelineClip,
-  type TimelineClip,
+  type TimelineSourceRange,
 } from './timeline';
 
-const clips: TimelineClip[] = [
+const clips: TimelineSourceRange[] = [
   { id: 'clip-a', mediaId: 'media-a', trimStart: 0, trimEnd: 5 },
   { id: 'clip-b', mediaId: 'media-b', trimStart: 2, trimEnd: 9 },
 ];
@@ -67,7 +60,7 @@ describe('getTimelinePositionAtTime', () => {
   });
 
   it('maps adjacent clips of the same media with different trims', () => {
-    const sameMediaClips: TimelineClip[] = [
+    const sameMediaClips: TimelineSourceRange[] = [
       { id: 'clip-a1', mediaId: 'media-a', trimStart: 0, trimEnd: 5 },
       { id: 'clip-a2', mediaId: 'media-a', trimStart: 10, trimEnd: 20 },
     ];
@@ -144,24 +137,10 @@ describe('snapTimelineTime', () => {
   it('keeps the time when no target is close enough', () => {
     expect(snapTimelineTime(4.5, [0, 5], 0.1)).toBe(4.5);
   });
-
-  it('lists clip boundaries in timeline time', () => {
-    expect(getTimelineClipBoundaries(clips)).toEqual([0, 5, 12]);
-  });
-
-  it('uses fixed boundaries and the playhead as left-edge snap targets', () => {
-    expect(getTimelineTrimSnapTargets(clips, 'clip-b', 'start', 7)).toEqual([7, 0]);
-    expect(getTimelineTrimSnapTargets(clips, 'clip-a', 'start', 3)).toEqual([3, 12]);
-  });
-
-  it('uses only the playhead as a right-edge snap target', () => {
-    expect(getTimelineTrimSnapTargets(clips, 'clip-a', 'end', 3)).toEqual([3]);
-    expect(getTimelineTrimSnapTargets(clips, 'missing', 'end', 3)).toEqual([]);
-  });
 });
 
 describe('trimTimelineClip', () => {
-  const clip: TimelineClip = {
+  const clip: TimelineSourceRange = {
     id: 'clip-trim',
     mediaId: 'media-a',
     trimStart: 2,
@@ -193,78 +172,5 @@ describe('trimTimelineClip', () => {
 
     expect(leftTrimmed.trimEnd - leftTrimmed.trimStart).toBeCloseTo(minimumTimelineClipDuration);
     expect(rightTrimmed.trimEnd - rightTrimmed.trimStart).toBeCloseTo(minimumTimelineClipDuration);
-  });
-});
-
-describe('timeline split', () => {
-  it('splits a clip in the middle with two new IDs', () => {
-    const result = splitTimelineClip([clips[1]!], 'clip-b', 5, 'clip-b-left', 'clip-b-right');
-
-    expect(result).toEqual([
-      { id: 'clip-b-left', mediaId: 'media-b', trimStart: 2, trimEnd: 5 },
-      { id: 'clip-b-right', mediaId: 'media-b', trimStart: 5, trimEnd: 9 },
-    ]);
-  });
-
-  it('rejects a split at either clip boundary', () => {
-    expect(splitTimelineClip([clips[0]!], 'clip-a', 0, 'left', 'right')).toBeNull();
-    expect(splitTimelineClip([clips[0]!], 'clip-a', 5, 'left', 'right')).toBeNull();
-  });
-
-  it('finds the clip under the playhead without a selection', () => {
-    expect(getTimelineCutPosition(clips, 8)).toEqual({
-      clip: clips[1],
-      clipStart: 5,
-      sourceTime: 5,
-    });
-  });
-
-  it('rejects a cut when the playhead is too close to a clip edge', () => {
-    expect(getTimelineCutPosition(clips, 5)).toBeNull();
-    expect(getTimelineCutPosition(clips, 5.05)).toBeNull();
-    expect(getTimelineCutPosition([], 1)).toBeNull();
-  });
-});
-
-describe('removeTimelineClipSide', () => {
-  it('removes the part left of the cut by moving trimStart', () => {
-    expect(removeTimelineClipSide(clips, 'clip-b', 'left', 5)).toEqual([
-      clips[0],
-      { ...clips[1], trimStart: 5 },
-    ]);
-  });
-
-  it('removes the part right of the cut by moving trimEnd', () => {
-    expect(removeTimelineClipSide(clips, 'clip-b', 'right', 5)).toEqual([
-      clips[0],
-      { ...clips[1], trimEnd: 5 },
-    ]);
-  });
-
-  it('rejects cuts that would leave a clip shorter than the minimum', () => {
-    expect(removeTimelineClipSide(clips, 'clip-b', 'left', 2.05)).toBeNull();
-    expect(removeTimelineClipSide(clips, 'missing', 'right', 5)).toBeNull();
-  });
-});
-
-describe('deleteTimelineClip', () => {
-  it('deletes a middle clip and keeps no-gap duration derived from the remaining clips', () => {
-    const threeClips: TimelineClip[] = [
-      clips[0]!,
-      clips[1]!,
-      { id: 'clip-c', mediaId: 'media-c', trimStart: 3, trimEnd: 7 },
-    ];
-    const result = deleteTimelineClip(threeClips, 'clip-b');
-
-    expect(result.map((clip) => clip.id)).toEqual(['clip-a', 'clip-c']);
-    expect(getTimelineDuration(result)).toBe(9);
-  });
-
-  it('deletes the final clip', () => {
-    expect(deleteTimelineClip(clips, 'clip-b')).toEqual([clips[0]]);
-  });
-
-  it('returns an empty timeline after deleting the only clip', () => {
-    expect(deleteTimelineClip([clips[0]!], 'clip-a')).toEqual([]);
   });
 });

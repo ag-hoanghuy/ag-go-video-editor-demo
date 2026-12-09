@@ -33,9 +33,11 @@ const mediaStatusLabels: Record<LocalMediaStatus, string> = {
 };
 
 function isMediaDraggable(item: LocalMediaItem): boolean {
-  return (
-    item.kind === 'video' && item.status === 'ready' && item.duration !== null && item.duration > 0
-  );
+  if (item.status !== 'ready') {
+    return false;
+  }
+
+  return item.kind === 'image' || (item.duration !== null && item.duration > 0);
 }
 
 function getMediaStatusView(item: LocalMediaItem): MediaStatusView {
@@ -238,7 +240,7 @@ export function MediaLibrary({
         Nhập video hoặc ảnh
       </button>
       <p className="media-library-hint">
-        Kéo video sẵn sàng xuống dòng thời gian. Tệp được tải lên kho lưu trữ của máy chủ.
+        Kéo video hoặc ảnh sẵn sàng xuống dòng thời gian. Tệp được tải lên kho lưu trữ của máy chủ.
       </p>
 
       {libraryMessage ? (

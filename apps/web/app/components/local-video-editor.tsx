@@ -4,16 +4,10 @@ import {
   DndContext,
   DragOverlay,
   PointerSensor,
-  pointerWithin,
   useSensor,
   useSensors,
-  type CollisionDetection,
-  type DragEndEvent,
-  type DragMoveEvent,
-  type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { arrayMove } from '@dnd-kit/sortable';
 import type { ChangeEvent, RefObject } from 'react';
 import {
   useCallback,
@@ -39,7 +33,7 @@ import {
   type PreviewPlayerIndex,
 } from '../hooks/use-local-video-preview';
 import { deleteAsset, listAssets } from '../lib/assets-api';
-import { readEditorDragData, timelineTrackDndId, type EditorDragData } from '../lib/editor-dnd';
+import { readEditorDragData, type EditorDragData } from '../lib/editor-dnd';
 import {
   createLibraryMediaItem,
   createLocalVideoThumbnail,
@@ -53,20 +47,28 @@ import {
 } from '../lib/local-media';
 import {
   clampTimelineTime,
-  createTimelineClip,
-  deleteTimelineClip,
-  getTimelineClipDuration,
-  getTimelineDuration,
-  getTimelineCutPosition,
   getTimelinePositionAtTime,
-  insertTimelineClip,
-  removeTimelineClipSide,
-  splitTimelineClip,
-  trimTimelineClip,
   type TimelineClip,
-  type TimelineCutSide,
   type TimelineTrimEdge,
 } from '../lib/timeline';
+import {
+  addTimelineClip,
+  createTimelineClip,
+  deleteTimelineTrackClip,
+  findTimelineClip,
+  finishTimelineTrim,
+  flattenTimelineTracks,
+  getAllTimelineClips,
+  getTimelineCutTarget,
+  getTimelineTracksDuration,
+  moveTimelineClip,
+  removeTimelineClipSide,
+  splitTimelineTrackClip,
+  toggleTimelineTrackMute,
+  trimTimelineTrackClip,
+  type TimelineCutSide,
+  type TimelineDropTarget,
+} from '../lib/timeline-tracks';
 import {
   beginTimelineTrimTransaction,
   cancelTimelineTrimTransaction,
@@ -107,8 +109,13 @@ type EditorAction =
   | { type: 'select-media'; id: string }
   | { type: 'remove-media'; id: string }
   | { type: 'remove-upload-placeholder'; id: string }
-  | { type: 'add-timeline-clip'; clip: TimelineClip; insertionIndex: number }
-  | { type: 'reorder-timeline-clips'; clips: TimelineClip[] }
+  | {
+      type: 'add-timeline-clip';
+      clip: TimelineClip;
+      target: TimelineDropTarget;
+      newTrackId: string;
+    }
+  | { type: 'move-timeline-clip'; clipId: string; target: TimelineDropTarget; newTrackId: string }
   | { type: 'select-timeline-clip'; clip: TimelineClip }
   | {
       type: 'trim-timeline-clip';
@@ -131,6 +138,7 @@ type EditorAction =
       sourceTime: number;
     }
   | { type: 'delete-timeline-clip'; clipId: string }
+  | { type: 'toggle-track-mute'; trackId: string }
   | { type: 'begin-timeline-trim'; clipId: string }
   | { type: 'commit-timeline-trim' }
   | { type: 'cancel-timeline-trim' }
@@ -159,6 +167,7 @@ interface PreviewWorkspaceProps {
   activePlayerIndex: PreviewPlayerIndex;
   firstPlayerRef: RefObject<HTMLVideoElement | null>;
   isPlaying: boolean;
+  isTimelineGap: boolean;
   media: LocalMediaItem | null;
   playbackError: string | null;
   secondPlayerRef: RefObject<HTMLVideoElement | null>;
@@ -169,16 +178,6 @@ const initialEditorState: EditorState = {
   mediaItems: [],
   activeMediaId: null,
   timelineHistory: createTimelineHistoryState(),
-};
-
-const editorCollisionDetection: CollisionDetection = (arguments_) => {
-  const pointerCollisions = pointerWithin(arguments_);
-
-  const clipCollisions = pointerCollisions.filter(
-    (collision) => collision.id !== timelineTrackDndId,
-  );
-
-  return clipCollisions.length > 0 ? clipCollisions : pointerCollisions;
 };
 
 function editorReducer(state: EditorState, action: EditorAction): EditorState {
@@ -227,32 +226,40 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
         mediaItems: state.mediaItems.filter((item) => item.id !== action.id),
         activeMediaId: state.activeMediaId === action.id ? null : state.activeMediaId,
       };
-    case 'add-timeline-clip': {
-      const timelineHistory = commitTimelineEdit(state.timelineHistory, {
-        clips: insertTimelineClip(
-          state.timelineHistory.present.clips,
-          action.clip,
-          action.insertionIndex,
-        ),
-        selectedClipId: action.clip.id,
-      });
-
-      return {
-        ...state,
-        timelineHistory,
-        activeMediaId: action.clip.mediaId,
-      };
-    }
-    case 'reorder-timeline-clips':
+    case 'add-timeline-clip':
       return {
         ...state,
         timelineHistory: commitTimelineEdit(state.timelineHistory, {
-          clips: action.clips,
-          selectedClipId: state.timelineHistory.present.selectedClipId,
+          tracks: addTimelineClip(
+            state.timelineHistory.present.tracks,
+            action.clip,
+            action.target,
+            action.newTrackId,
+          ),
+          selectedClipId: action.clip.id,
         }),
+        activeMediaId: action.clip.mediaId,
       };
+    case 'move-timeline-clip': {
+      const tracks = moveTimelineClip(
+        state.timelineHistory.present.tracks,
+        action.clipId,
+        action.target,
+        action.newTrackId,
+      );
+
+      return tracks
+        ? {
+            ...state,
+            timelineHistory: commitTimelineEdit(state.timelineHistory, {
+              tracks,
+              selectedClipId: action.clipId,
+            }),
+          }
+        : state;
+    }
     case 'select-timeline-clip':
-      return state.timelineHistory.present.clips.some((clip) => clip.id === action.clip.id)
+      return findTimelineClip(state.timelineHistory.present.tracks, action.clip.id)
         ? {
             ...state,
             timelineHistory: setTimelineHistorySelection(state.timelineHistory, action.clip.id),
@@ -261,122 +268,128 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
         : state;
     case 'trim-timeline-clip': {
       const present = state.timelineHistory.present;
-      const clipIndex = present.clips.findIndex((clip) => clip.id === action.clipId);
-      const clip = present.clips[clipIndex];
+      const location = findTimelineClip(present.tracks, action.clipId);
 
-      if (!clip) {
+      if (!location) {
         return state;
       }
-
-      const trimmedClip = trimTimelineClip(
-        clip,
-        action.edge,
-        action.requestedSourceTime,
-        action.mediaDuration,
-      );
-
-      if (trimmedClip === clip) {
-        return state;
-      }
-
-      const clips = [...present.clips];
-      clips[clipIndex] = trimmedClip;
 
       return {
         ...state,
         timelineHistory: updateTimelineTrimTransaction(state.timelineHistory, {
-          clips,
-          selectedClipId: clip.id,
+          tracks: trimTimelineTrackClip(
+            present.tracks,
+            action.clipId,
+            action.edge,
+            action.requestedSourceTime,
+            action.mediaDuration,
+          ),
+          selectedClipId: action.clipId,
         }),
-        activeMediaId: clip.mediaId,
+        activeMediaId: location.clip.mediaId,
       };
     }
     case 'split-timeline-clip': {
-      const originalClip = state.timelineHistory.present.clips.find(
-        (clip) => clip.id === action.clipId,
-      );
-      const clips = splitTimelineClip(
-        state.timelineHistory.present.clips,
+      const location = findTimelineClip(state.timelineHistory.present.tracks, action.clipId);
+      const tracks = splitTimelineTrackClip(
+        state.timelineHistory.present.tracks,
         action.clipId,
         action.sourceTime,
         action.leftClipId,
         action.rightClipId,
       );
 
-      if (!originalClip || !clips) {
+      if (!location || !tracks) {
         return state;
       }
 
       return {
         ...state,
         timelineHistory: commitTimelineEdit(state.timelineHistory, {
-          clips,
+          tracks,
           selectedClipId: action.rightClipId,
         }),
-        activeMediaId: originalClip.mediaId,
+        activeMediaId: location.clip.mediaId,
       };
     }
     case 'remove-timeline-clip-side': {
-      const clips = removeTimelineClipSide(
-        state.timelineHistory.present.clips,
+      const tracks = removeTimelineClipSide(
+        state.timelineHistory.present.tracks,
         action.clipId,
         action.side,
         action.sourceTime,
       );
-      const clip = clips?.find((item) => item.id === action.clipId);
+      const location = tracks ? findTimelineClip(tracks, action.clipId) : null;
 
-      if (!clips || !clip) {
+      if (!tracks || !location) {
         return state;
       }
 
       return {
         ...state,
         timelineHistory: commitTimelineEdit(state.timelineHistory, {
-          clips,
-          selectedClipId: clip.id,
+          tracks,
+          selectedClipId: action.clipId,
         }),
-        activeMediaId: clip.mediaId,
+        activeMediaId: location.clip.mediaId,
       };
     }
     case 'delete-timeline-clip': {
       const present = state.timelineHistory.present;
-      const removedIndex = present.clips.findIndex((clip) => clip.id === action.clipId);
+      const location = findTimelineClip(present.tracks, action.clipId);
 
-      if (removedIndex === -1) {
+      if (!location) {
         return state;
       }
 
-      const clips = deleteTimelineClip(present.clips, action.clipId);
+      const tracks = deleteTimelineTrackClip(present.tracks, action.clipId);
+      const remainingClips = tracks.find((track) => track.id === location.track.id)?.clips ?? [];
       const selectedClip =
         present.selectedClipId === action.clipId
-          ? (clips[Math.min(removedIndex, clips.length - 1)] ?? null)
-          : (clips.find((clip) => clip.id === present.selectedClipId) ?? null);
+          ? (remainingClips[Math.min(location.clipIndex, remainingClips.length - 1)] ?? null)
+          : (findTimelineClip(tracks, present.selectedClipId ?? '')?.clip ?? null);
 
       return {
         ...state,
         timelineHistory: commitTimelineEdit(state.timelineHistory, {
-          clips,
+          tracks,
           selectedClipId: selectedClip?.id ?? null,
         }),
         activeMediaId: selectedClip?.mediaId ?? state.activeMediaId,
       };
     }
+    case 'toggle-track-mute':
+      return {
+        ...state,
+        timelineHistory: commitTimelineEdit(state.timelineHistory, {
+          ...state.timelineHistory.present,
+          tracks: toggleTimelineTrackMute(state.timelineHistory.present.tracks, action.trackId),
+        }),
+      };
     case 'begin-timeline-trim': {
-      const clip = state.timelineHistory.present.clips.find((item) => item.id === action.clipId);
+      const location = findTimelineClip(state.timelineHistory.present.tracks, action.clipId);
 
-      return clip
+      return location
         ? {
             ...state,
-            timelineHistory: beginTimelineTrimTransaction(state.timelineHistory, clip.id),
-            activeMediaId: clip.mediaId,
+            timelineHistory: beginTimelineTrimTransaction(state.timelineHistory, location.clip.id),
+            activeMediaId: location.clip.mediaId,
           }
         : state;
     }
-    case 'commit-timeline-trim':
+    case 'commit-timeline-trim': {
+      const present = state.timelineHistory.present;
+      // Kéo mép trái trên track chính chỉ dồn clip khi thả chuột.
+      const finishedTrim = updateTimelineTrimTransaction(state.timelineHistory, {
+        ...present,
+        tracks: finishTimelineTrim(present.tracks),
+      });
+
       return {
         ...state,
-        timelineHistory: commitTimelineTrimTransaction(state.timelineHistory),
+        timelineHistory: commitTimelineTrimTransaction(finishedTrim),
       };
+    }
     case 'cancel-timeline-trim':
       return {
         ...state,
@@ -384,9 +397,10 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
       };
     case 'undo-timeline-edit': {
       const timelineHistory = undoTimelineEdit(state.timelineHistory);
-      const selectedClip = timelineHistory.present.clips.find(
-        (clip) => clip.id === timelineHistory.present.selectedClipId,
-      );
+      const selectedClip = findTimelineClip(
+        timelineHistory.present.tracks,
+        timelineHistory.present.selectedClipId ?? '',
+      )?.clip;
 
       return {
         ...state,
@@ -396,9 +410,10 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
     }
     case 'redo-timeline-edit': {
       const timelineHistory = redoTimelineEdit(state.timelineHistory);
-      const selectedClip = timelineHistory.present.clips.find(
-        (clip) => clip.id === timelineHistory.present.selectedClipId,
-      );
+      const selectedClip = findTimelineClip(
+        timelineHistory.present.tracks,
+        timelineHistory.present.selectedClipId ?? '',
+      )?.clip;
 
       return {
         ...state,
@@ -407,13 +422,6 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
       };
     }
   }
-}
-
-type DragMovementEvent = DragMoveEvent | DragOverEvent | DragEndEvent;
-
-interface PointerProjection {
-  clientX: number | null;
-  offsetX: number | null;
 }
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -426,74 +434,6 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
     target.isContentEditable ||
     target.closest('[contenteditable="true"]') !== null
   );
-}
-
-function getPointerProjection(
-  event: DragMovementEvent,
-  initialPointerClientX: number | null,
-  pointerOffsetX: number | null,
-): PointerProjection {
-  const initialRectangle = event.active.rect.current.initial;
-  const translatedRectangle = event.active.rect.current.translated;
-  const resolvedOffsetX =
-    pointerOffsetX ??
-    (initialRectangle && initialPointerClientX !== null
-      ? initialPointerClientX - initialRectangle.left
-      : null);
-
-  return {
-    clientX:
-      translatedRectangle && resolvedOffsetX !== null
-        ? translatedRectangle.left + resolvedOffsetX
-        : null,
-    offsetX: resolvedOffsetX,
-  };
-}
-
-function getMediaInsertionIndex(
-  event: DragMovementEvent,
-  clips: TimelineClip[],
-  pointerX: number | null,
-): number | null {
-  if (!event.over) {
-    return null;
-  }
-
-  if (event.over.id === timelineTrackDndId) {
-    return clips.length;
-  }
-
-  const overData = readEditorDragData(event.over.data.current);
-
-  if (overData?.type !== 'timeline-clip') {
-    return null;
-  }
-
-  const overIndex = clips.findIndex((clip) => clip.id === overData.clipId);
-
-  if (overIndex === -1) {
-    return null;
-  }
-
-  if (pointerX === null) {
-    return null;
-  }
-
-  const overCenter = event.over.rect.left + event.over.rect.width / 2;
-
-  return overIndex + (pointerX >= overCenter ? 1 : 0);
-}
-
-function getTimelineOverIndex(event: DragEndEvent, clips: TimelineClip[]): number | null {
-  if (!event.over) {
-    return null;
-  }
-
-  const overData = readEditorDragData(event.over.data.current);
-
-  return overData?.type === 'timeline-clip'
-    ? clips.findIndex((clip) => clip.id === overData.clipId)
-    : null;
 }
 
 function TopBar() {
@@ -556,6 +496,7 @@ function PreviewWorkspace({
   activePlayerIndex,
   firstPlayerRef,
   isPlaying,
+  isTimelineGap,
   media,
   playbackError,
   secondPlayerRef,
@@ -616,7 +557,7 @@ function PreviewWorkspace({
             Đang tải video…
           </div>
         ) : null}
-        {!media ? (
+        {!media && !isTimelineGap ? (
           <div className="preview-empty">
             <span className="preview-empty-icon" aria-hidden="true">
               ▶
@@ -649,11 +590,10 @@ function PreviewWorkspace({
 export function LocalVideoEditor() {
   const [editorState, dispatch] = useReducer(editorReducer, initialEditorState);
   const timelineHistory = editorState.timelineHistory;
-  const timelineClips = timelineHistory.present.clips;
+  const timelineTracks = timelineHistory.present.tracks;
   const selectedClipId = timelineHistory.present.selectedClipId;
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
   const [activeDragData, setActiveDragData] = useState<EditorDragData | null>(null);
-  const [mediaDropIndex, setMediaDropIndex] = useState<number | null>(null);
   const [currentTimelineTime, setCurrentTimelineTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -670,8 +610,6 @@ export function LocalVideoEditor() {
   );
   const dndClickReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didDndDragRef = useRef(false);
-  const initialPointerClientXRef = useRef<number | null>(null);
-  const pointerOffsetXRef = useRef<number | null>(null);
   const processingQueueRef = useRef<LocalMediaItem[]>([]);
   const isProcessingQueueRef = useRef(false);
   const isMountedRef = useRef(true);
@@ -1000,7 +938,7 @@ export function LocalVideoEditor() {
       return;
     }
 
-    if (timelineClips.some((clip) => clip.mediaId === id)) {
+    if (getAllTimelineClips(timelineTracks).some((clip) => clip.mediaId === id)) {
       setLibraryMessage('Video này đang được sử dụng trong dòng thời gian.');
       return;
     }
@@ -1042,9 +980,6 @@ export function LocalVideoEditor() {
 
   const clearDragState = () => {
     setActiveDragData(null);
-    setMediaDropIndex(null);
-    initialPointerClientXRef.current = null;
-    pointerOffsetXRef.current = null;
   };
 
   const scheduleDndClickRelease = () => {
@@ -1070,82 +1005,41 @@ export function LocalVideoEditor() {
     }
 
     didDndDragRef.current = true;
-    initialPointerClientXRef.current =
-      event.activatorEvent instanceof MouseEvent ? event.activatorEvent.clientX : null;
-
-    pointerOffsetXRef.current = null;
     setActiveDragData(dragData);
-    setMediaDropIndex(null);
   };
 
-  const getMediaPointerClientX = (event: DragMovementEvent) => {
-    const projection = getPointerProjection(
-      event,
-      initialPointerClientXRef.current,
-      pointerOffsetXRef.current,
-    );
-
-    pointerOffsetXRef.current = projection.offsetX;
-    return projection.clientX;
-  };
-
-  const updateMediaDropIndex = (event: DragMoveEvent | DragOverEvent) => {
-    const dragData = readEditorDragData(event.active.data.current);
-
-    if (dragData?.type !== 'media') {
-      return;
-    }
-
-    const pointerX = getMediaPointerClientX(event);
-    setMediaDropIndex(getMediaInsertionIndex(event, timelineClips, pointerX));
-  };
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const dragData = readEditorDragData(event.active.data.current);
-    let timelineChanged = false;
-
-    if (!dragData) {
-      clearDragState();
-      scheduleDndClickRelease();
-      return;
-    }
-
-    if (dragData.type === 'media') {
-      const pointerX = getMediaPointerClientX(event);
-      const insertionIndex = getMediaInsertionIndex(event, timelineClips, pointerX);
-      const media = editorState.mediaItems.find((item) => item.id === dragData.mediaId);
-      const clip = media?.status === 'ready' ? createTimelineClip(media.id, media.duration) : null;
-
-      if (clip && insertionIndex !== null) {
-        dispatch({ type: 'add-timeline-clip', clip, insertionIndex });
-        setTimelineFitRequestVersion((version) => version + 1);
-        timelineChanged = true;
-      }
-    } else {
-      const activeIndex = timelineClips.findIndex((clip) => clip.id === dragData.clipId);
-      const overIndex = getTimelineOverIndex(event, timelineClips);
-
-      if (
-        activeIndex !== -1 &&
-        overIndex !== null &&
-        overIndex !== -1 &&
-        activeIndex !== overIndex
-      ) {
-        dispatch({
-          type: 'reorder-timeline-clips',
-          clips: arrayMove(timelineClips, activeIndex, overIndex),
-        });
-        timelineChanged = true;
-      }
-    }
-
-    if (timelineChanged) {
-      setPreviewControlMode('timeline');
-      setPreviewRequestVersion((version) => version + 1);
-    }
-
+  // Chỗ thả do EditorTimeline tính và báo qua onDropMedia/onMoveClip; ở đây chỉ dọn trạng thái kéo.
+  const handleDragEnd = () => {
     clearDragState();
     scheduleDndClickRelease();
+  };
+
+  const showTimelineEdit = () => {
+    setPreviewControlMode('timeline');
+    setPreviewRequestVersion((version) => version + 1);
+  };
+
+  const handleDropMedia = (mediaId: string, target: TimelineDropTarget) => {
+    const media = editorState.mediaItems.find((item) => item.id === mediaId);
+    const clip =
+      media?.status === 'ready' ? createTimelineClip(media.id, media.kind, media.duration) : null;
+
+    if (!clip) {
+      return;
+    }
+
+    dispatch({ type: 'add-timeline-clip', clip, target, newTrackId: crypto.randomUUID() });
+    setTimelineFitRequestVersion((version) => version + 1);
+    showTimelineEdit();
+  };
+
+  const handleMoveClip = (clipId: string, target: TimelineDropTarget) => {
+    dispatch({ type: 'move-timeline-clip', clipId, target, newTrackId: crypto.randomUUID() });
+    showTimelineEdit();
+  };
+
+  const handleToggleTrackMute = (trackId: string) => {
+    dispatch({ type: 'toggle-track-mute', trackId });
   };
 
   const handleDragCancel = () => {
@@ -1153,21 +1047,25 @@ export function LocalVideoEditor() {
     scheduleDndClickRelease();
   };
 
-  const timelineDuration = getTimelineDuration(timelineClips);
+  const playbackSegments = useMemo(() => flattenTimelineTracks(timelineTracks), [timelineTracks]);
+  const hasTimelineClips = getAllTimelineClips(timelineTracks).length > 0;
+  const timelineDuration = getTimelineTracksDuration(timelineTracks);
   const safeTimelineTime = clampTimelineTime(currentTimelineTime, timelineDuration);
   const mediaDurations = useMemo(
     () => new Map(editorState.mediaItems.map((media) => [media.id, media.duration])),
     [editorState.mediaItems],
   );
   const timelinePosition = useMemo(
-    () => getTimelinePositionAtTime(timelineClips, safeTimelineTime, mediaDurations),
-    [timelineClips, mediaDurations, safeTimelineTime],
+    () => getTimelinePositionAtTime(playbackSegments, safeTimelineTime, mediaDurations),
+    [playbackSegments, mediaDurations, safeTimelineTime],
   );
-  const selectedTimelineClip = timelineClips.find((clip) => clip.id === selectedClipId) ?? null;
+  const selectedTimelineClip = selectedClipId
+    ? (findTimelineClip(timelineTracks, selectedClipId)?.clip ?? null)
+    : null;
   const isTrimTransactionActive = timelineHistory.trimTransactionStart !== null;
   const timelineCutPosition = isTrimTransactionActive
     ? null
-    : getTimelineCutPosition(timelineClips, safeTimelineTime);
+    : getTimelineCutTarget(timelineTracks, safeTimelineTime, selectedClipId);
   const canUndoTimeline = timelineHistory.past.length > 0 && !isTrimTransactionActive;
   const canRedoTimeline = timelineHistory.future.length > 0 && !isTrimTransactionActive;
   const libraryMedia =
@@ -1175,6 +1073,7 @@ export function LocalVideoEditor() {
   const timelineMedia =
     editorState.mediaItems.find((item) => item.id === timelinePosition?.clip.mediaId) ?? null;
   const previewMedia = previewControlMode === 'timeline' ? timelineMedia : libraryMedia;
+  const isTimelineGap = previewControlMode === 'timeline' && timelinePosition?.clip.kind === 'gap';
   const previewSourceTime = useThrottledValue(
     timelinePosition?.sourceTime ?? null,
     trimPreviewSeekIntervalMs,
@@ -1202,7 +1101,7 @@ export function LocalVideoEditor() {
     playTimeline,
     requestTimelineScrub,
   } = useLocalVideoPreview(previewPlayerRefs, {
-    clips: timelineClips,
+    clips: playbackSegments,
     currentTimelineTime: safeTimelineTime,
     isPlaying,
     mediaItems: editorState.mediaItems,
@@ -1218,7 +1117,7 @@ export function LocalVideoEditor() {
       return;
     }
 
-    if (timelineClips.length === 0 || isTrimTransactionActive) {
+    if (!hasTimelineClips || isTrimTransactionActive) {
       return;
     }
 
@@ -1299,17 +1198,9 @@ export function LocalVideoEditor() {
     requestedSourceTime: number,
     mediaDuration: number,
   ) => {
-    const currentClip = timelineClips.find((clip) => clip.id === clipId);
-
-    if (!currentClip) {
-      return;
-    }
-
-    const trimmedClip = trimTimelineClip(currentClip, edge, requestedSourceTime, mediaDuration);
-    const nextTimelineDuration =
-      timelineDuration -
-      getTimelineClipDuration(currentClip) +
-      getTimelineClipDuration(trimmedClip);
+    const nextTimelineDuration = getTimelineTracksDuration(
+      trimTimelineTrackClip(timelineTracks, clipId, edge, requestedSourceTime, mediaDuration),
+    );
 
     dispatch({
       type: 'trim-timeline-clip',
@@ -1354,9 +1245,9 @@ export function LocalVideoEditor() {
       sourceTime: timelineCutPosition.sourceTime,
     });
 
-    // Bỏ phần bên trái thì phần còn lại dồn về đầu clip, nên playhead đi theo điểm cắt.
-    if (side === 'left') {
-      setCurrentTimelineTime(timelineCutPosition.clipStart);
+    // Track chính dồn phần còn lại về đầu clip nên playhead đi theo điểm cắt; track phủ giữ nguyên vị trí.
+    if (side === 'left' && timelineCutPosition.trackIndex === 0) {
+      setCurrentTimelineTime(timelineCutPosition.clip.start);
     }
 
     setPreviewControlMode('timeline');
@@ -1370,11 +1261,11 @@ export function LocalVideoEditor() {
 
     pauseTimelinePlayback();
     setPlaybackError(null);
-    const nextTimelineClips = deleteTimelineClip(timelineClips, selectedTimelineClip.id);
+    const nextTracks = deleteTimelineTrackClip(timelineTracks, selectedTimelineClip.id);
 
     dispatch({ type: 'delete-timeline-clip', clipId: selectedTimelineClip.id });
     setCurrentTimelineTime((time) =>
-      clampTimelineTime(time, getTimelineDuration(nextTimelineClips)),
+      clampTimelineTime(time, getTimelineTracksDuration(nextTracks)),
     );
     setPreviewControlMode('timeline');
     setPreviewRequestVersion((version) => version + 1);
@@ -1391,7 +1282,7 @@ export function LocalVideoEditor() {
     setPlaybackError(null);
     dispatch({ type: 'undo-timeline-edit' });
     setCurrentTimelineTime((time) =>
-      clampTimelineTime(time, getTimelineDuration(previousSnapshot.clips)),
+      clampTimelineTime(time, getTimelineTracksDuration(previousSnapshot.tracks)),
     );
     setPreviewControlMode('timeline');
     setPreviewRequestVersion((version) => version + 1);
@@ -1408,7 +1299,7 @@ export function LocalVideoEditor() {
     setPlaybackError(null);
     dispatch({ type: 'redo-timeline-edit' });
     setCurrentTimelineTime((time) =>
-      clampTimelineTime(time, getTimelineDuration(nextSnapshot.clips)),
+      clampTimelineTime(time, getTimelineTracksDuration(nextSnapshot.tracks)),
     );
     setPreviewControlMode('timeline');
     setPreviewRequestVersion((version) => version + 1);
@@ -1442,7 +1333,7 @@ export function LocalVideoEditor() {
     } else if (hasPrimaryModifier && key === 'b' && !event.shiftKey) {
       event.preventDefault();
       handleSplitAtPlayhead();
-    } else if (hasAnyModifier || timelineClips.length === 0) {
+    } else if (hasAnyModifier || !hasTimelineClips) {
       return;
     } else if (key === 'q') {
       event.preventDefault();
@@ -1486,10 +1377,7 @@ export function LocalVideoEditor() {
       <TopBar />
       <DndContext
         sensors={sensors}
-        collisionDetection={editorCollisionDetection}
         onDragStart={handleDragStart}
-        onDragMove={updateMediaDropIndex}
-        onDragOver={updateMediaDropIndex}
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
@@ -1511,22 +1399,21 @@ export function LocalVideoEditor() {
               activePlayerIndex={activePlayerIndex}
               firstPlayerRef={firstPreviewPlayerRef}
               isPlaying={isPlaying}
+              isTimelineGap={isTimelineGap}
               media={previewMedia}
               playbackError={playbackError}
               secondPlayerRef={secondPreviewPlayerRef}
               target={previewTarget}
             />
             <EditorTimeline
-              clips={timelineClips}
-              trimOriginClips={timelineHistory.trimTransactionStart?.clips ?? null}
+              tracks={timelineTracks}
               mediaItems={editorState.mediaItems}
               selectedClipId={selectedClipId}
-              mediaDropIndex={mediaDropIndex}
               filmstripManager={filmstripFrameManager}
               currentTimelineTime={safeTimelineTime}
               fitRequestVersion={timelineFitRequestVersion}
               canCutAtPlayhead={timelineCutPosition !== null}
-              canPlay={timelineClips.length > 0 && !isTrimTransactionActive}
+              canPlay={hasTimelineClips && !isTrimTransactionActive}
               canDeleteSelectedClip={selectedTimelineClip !== null && !isTrimTransactionActive}
               canRedo={canRedoTimeline}
               canUndo={canUndoTimeline}
@@ -1534,6 +1421,8 @@ export function LocalVideoEditor() {
               onDeleteLeft={() => handleRemoveClipSide('left')}
               onDeleteRight={() => handleRemoveClipSide('right')}
               onDeleteSelectedClip={handleDeleteSelectedClip}
+              onDropMedia={handleDropMedia}
+              onMoveClip={handleMoveClip}
               onRedo={handleRedoTimeline}
               onSeek={handleTimelineSeek}
               onScrubStart={handleTimelineScrubStart}
@@ -1547,6 +1436,7 @@ export function LocalVideoEditor() {
               onTrimClip={handleTimelineClipTrim}
               onTrimStart={handleTimelineTrimStart}
               onTogglePlayback={handleToggleTimelinePlayback}
+              onToggleTrackMute={handleToggleTrackMute}
               onUndo={handleUndoTimeline}
             />
           </div>
@@ -1556,7 +1446,7 @@ export function LocalVideoEditor() {
           <EditorDragOverlay
             dragData={activeDragData}
             mediaItems={editorState.mediaItems}
-            timelineClips={timelineClips}
+            timelineClips={getAllTimelineClips(timelineTracks)}
           />
         </DragOverlay>
       </DndContext>

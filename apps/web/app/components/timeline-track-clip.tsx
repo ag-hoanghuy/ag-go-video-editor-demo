@@ -1,0 +1,98 @@
+import { useDraggable } from '@dnd-kit/core';
+import type { CSSProperties } from 'react';
+import { TimelineFilmstrip } from './timeline-filmstrip';
+import { TimelineTrimHandle } from './timeline-trim-handle';
+import { getTimelineClipDndId, type EditorDragData } from '../lib/editor-dnd';
+import type { FilmstripFrameManager } from '../lib/filmstrip-frame-manager';
+import { formatMediaDuration, type LocalMediaItem } from '../lib/local-media';
+import {
+  getTimelineClipDuration,
+  getTimelineClipWidth,
+  type TimelineClip,
+  type TimelineTrimEdge,
+} from '../lib/timeline';
+import { getTimelineClipMediaDuration } from '../lib/timeline-tracks';
+
+interface TimelineTrackClipProps {
+  clip: TimelineClip;
+  media: LocalMediaItem;
+  filmstripManager: FilmstripFrameManager;
+  isSelected: boolean;
+  pixelsPerSecond: number;
+  scrollRoot: HTMLDivElement | null;
+  getSnapTargets: (edge: TimelineTrimEdge) => number[];
+  onSelect: (clip: TimelineClip) => void;
+  onTrimCancel: () => void;
+  onTrimCommit: () => void;
+  onTrim: (
+    clipId: string,
+    edge: TimelineTrimEdge,
+    requestedSourceTime: number,
+    mediaDuration: number,
+  ) => void;
+  onTrimStart: (clip: TimelineClip) => void;
+}
+
+export function TimelineTrackClip({
+  clip,
+  media,
+  filmstripManager,
+  isSelected,
+  pixelsPerSecond,
+  scrollRoot,
+  getSnapTargets,
+  onSelect,
+  onTrimCancel,
+  onTrimCommit,
+  onTrim,
+  onTrimStart,
+}: TimelineTrackClipProps) {
+  const dragData = { type: 'timeline-clip', clipId: clip.id } satisfies EditorDragData;
+  const { attributes, isDragging, listeners, setNodeRef } = useDraggable({
+    id: getTimelineClipDndId(clip.id),
+    data: dragData,
+  });
+  const clipWidth = getTimelineClipWidth(clip, pixelsPerSecond);
+  const durationLabel = formatMediaDuration(getTimelineClipDuration(clip));
+  // Clip giữ nguyên chỗ (mờ đi) khi kéo; vị trí thả mới được vẽ bằng khung xem trước trên track đích.
+  const style: CSSProperties = { left: clip.start * pixelsPerSecond, width: clipWidth };
+  const trimHandleProps = {
+    clip,
+    clipStart: clip.start,
+    mediaDuration: getTimelineClipMediaDuration(clip, media.duration),
+    pixelsPerSecond,
+    getSnapTargets,
+    onTrimCancel,
+    onTrimCommit,
+    onTrimStart,
+    onTrim,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`timeline-clip${isSelected ? ' timeline-clip-selected-container' : ''}${isDragging ? ' timeline-clip-dragging' : ''}`}
+      style={style}
+      aria-label={`${media.name}, ${durationLabel}`}
+      onClick={() => onSelect(clip)}
+      {...attributes}
+      {...listeners}
+    >
+      <div className={`timeline-clip-visual${isSelected ? ' timeline-clip-selected' : ''}`}>
+        <TimelineFilmstrip
+          clip={clip}
+          clipWidth={clipWidth}
+          media={media}
+          manager={filmstripManager}
+          scrollRoot={scrollRoot}
+        />
+        <div className="timeline-clip-copy">
+          <strong>{media.name}</strong>
+          <span>{durationLabel}</span>
+        </div>
+      </div>
+      <TimelineTrimHandle edge="start" {...trimHandleProps} />
+      <TimelineTrimHandle edge="end" {...trimHandleProps} />
+    </div>
+  );
+}

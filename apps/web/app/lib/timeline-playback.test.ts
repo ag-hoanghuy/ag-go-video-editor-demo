@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TimelineClip } from './timeline';
+import type { TimelineSourceRange } from './timeline';
 import {
   getNextTimelinePlaybackPosition,
   getTimelinePlaybackPosition,
@@ -7,7 +7,7 @@ import {
   hasReachedTimelineClipEnd,
 } from './timeline-playback';
 
-const clips: TimelineClip[] = [
+const clips: TimelineSourceRange[] = [
   { id: 'clip-a', mediaId: 'media-a', trimStart: 0, trimEnd: 5 },
   { id: 'clip-b', mediaId: 'media-b', trimStart: 10, trimEnd: 16 },
 ];
@@ -44,7 +44,7 @@ describe('getTimelinePlaybackPosition', () => {
   });
 
   it('maps adjacent clips of the same media to their distinct trim ranges', () => {
-    const sameMediaClips: TimelineClip[] = [
+    const sameMediaClips: TimelineSourceRange[] = [
       { id: 'clip-a1', mediaId: 'media-a', trimStart: 0, trimEnd: 5 },
       { id: 'clip-a2', mediaId: 'media-a', trimStart: 10, trimEnd: 15 },
     ];

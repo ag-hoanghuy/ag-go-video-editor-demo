@@ -13,26 +13,44 @@ import {
   updateTimelineTrimTransaction,
   type TimelineHistorySnapshot,
 } from './timeline-history';
-import { deleteTimelineClip, splitTimelineClip, type TimelineClip } from './timeline';
+import type { TimelineClip } from './timeline';
+import {
+  deleteTimelineTrackClip,
+  mainTimelineTrackId,
+  splitTimelineTrackClip,
+  type TimelineTrack,
+} from './timeline-tracks';
 
 const clipA: TimelineClip = {
   id: 'clip-a',
   mediaId: 'media-a',
+  kind: 'video',
+  start: 0,
   trimStart: 0,
   trimEnd: 10,
 };
 const clipB: TimelineClip = {
   id: 'clip-b',
   mediaId: 'media-b',
+  kind: 'video',
+  start: 10,
   trimStart: 2,
   trimEnd: 8,
 };
+
+function mainTrack(clips: TimelineClip[]): TimelineTrack[] {
+  return [{ id: mainTimelineTrackId, clips, muted: false }];
+}
 
 function snapshot(
   clips: TimelineClip[],
   selectedClipId: string | null = null,
 ): TimelineHistorySnapshot {
-  return { clips, selectedClipId };
+  return { tracks: mainTrack(clips), selectedClipId };
+}
+
+function mainClips(state: { present: TimelineHistorySnapshot }): TimelineClip[] {
+  return state.present.tracks[0]?.clips ?? [];
 }
 
 describe('timeline history navigation', () => {
@@ -40,7 +58,7 @@ describe('timeline history navigation', () => {
     const initial = createTimelineHistoryState();
     const edited = commitTimelineEdit(initial, snapshot([clipA], clipA.id));
 
-    expect(undoTimelineEdit(edited).present.clips).toEqual([]);
+    expect(mainClips(undoTimelineEdit(edited))).toEqual([]);
   });
 
   it('redoes an undone edit', () => {
@@ -55,7 +73,7 @@ describe('timeline history navigation', () => {
     const second = commitTimelineEdit(first, snapshot([clipA, clipB], clipB.id));
     const twiceUndone = undoTimelineEdit(undoTimelineEdit(second));
 
-    expect(twiceUndone.present.clips).toEqual([]);
+    expect(mainClips(twiceUndone)).toEqual([]);
     expect(twiceUndone.future).toHaveLength(2);
   });
 
@@ -88,14 +106,14 @@ describe('timeline history navigation', () => {
     }
 
     expect(state.past).toHaveLength(timelineHistoryLimit);
-    expect(state.past[0]?.clips[0]?.id).toBe('clip-4');
+    expect(state.past[0]?.tracks[0]?.clips[0]?.id).toBe('clip-4');
   });
 
   it('restores the exact order after a reorder', () => {
     const initial = createTimelineHistoryState(snapshot([clipA, clipB], clipA.id));
     const reordered = commitTimelineEdit(initial, snapshot([clipB, clipA], clipA.id));
 
-    expect(undoTimelineEdit(reordered).present.clips.map((clip) => clip.id)).toEqual([
+    expect(mainClips(undoTimelineEdit(reordered)).map((clip) => clip.id)).toEqual([
       clipA.id,
       clipB.id,
     ]);
@@ -112,33 +130,51 @@ describe('timeline history navigation', () => {
 
 describe('timeline history edit identity', () => {
   it('undoes a split back to the original clip', () => {
-    const splitClips = splitTimelineClip([clipA], clipA.id, 4, 'clip-left', 'clip-right');
-    expect(splitClips).not.toBeNull();
+    const splitTracks = splitTimelineTrackClip(
+      mainTrack([clipA]),
+      clipA.id,
+      4,
+      'clip-left',
+      'clip-right',
+    );
+    expect(splitTracks).not.toBeNull();
 
     const initial = createTimelineHistoryState(snapshot([clipA], clipA.id));
-    const edited = commitTimelineEdit(initial, snapshot(splitClips!, 'clip-right'));
+    const edited = commitTimelineEdit(initial, {
+      tracks: splitTracks!,
+      selectedClipId: 'clip-right',
+    });
 
-    expect(undoTimelineEdit(edited).present.clips).toEqual([clipA]);
+    expect(mainClips(undoTimelineEdit(edited))).toEqual([clipA]);
   });
 
   it('redoes a split with the original generated IDs', () => {
-    const splitClips = splitTimelineClip([clipA], clipA.id, 4, 'clip-left', 'clip-right');
-    expect(splitClips).not.toBeNull();
+    const splitTracks = splitTimelineTrackClip(
+      mainTrack([clipA]),
+      clipA.id,
+      4,
+      'clip-left',
+      'clip-right',
+    );
+    expect(splitTracks).not.toBeNull();
 
     const initial = createTimelineHistoryState(snapshot([clipA], clipA.id));
-    const edited = commitTimelineEdit(initial, snapshot(splitClips!, 'clip-right'));
+    const edited = commitTimelineEdit(initial, {
+      tracks: splitTracks!,
+      selectedClipId: 'clip-right',
+    });
     const redone = redoTimelineEdit(undoTimelineEdit(edited));
 
-    expect(redone.present.clips.map((clip) => clip.id)).toEqual(['clip-left', 'clip-right']);
+    expect(mainClips(redone).map((clip) => clip.id)).toEqual(['clip-left', 'clip-right']);
   });
 
   it('restores a deleted clip at its original position', () => {
-    const original = [clipA, clipB, { ...clipA, id: 'clip-c' }];
-    const afterDelete = deleteTimelineClip(original, clipB.id);
+    const original = [clipA, clipB, { ...clipA, id: 'clip-c', start: 16 }];
+    const afterDelete = deleteTimelineTrackClip(mainTrack(original), clipB.id);
     const initial = createTimelineHistoryState(snapshot(original, clipB.id));
-    const edited = commitTimelineEdit(initial, snapshot(afterDelete, 'clip-c'));
+    const edited = commitTimelineEdit(initial, { tracks: afterDelete, selectedClipId: 'clip-c' });
 
-    expect(undoTimelineEdit(edited).present.clips.map((clip) => clip.id)).toEqual([
+    expect(mainClips(undoTimelineEdit(edited)).map((clip) => clip.id)).toEqual([
       'clip-a',
       'clip-b',
       'clip-c',
@@ -161,7 +197,7 @@ describe('trim history transaction', () => {
     const committed = commitTimelineTrimTransaction(secondUpdate);
 
     expect(committed.past).toHaveLength(1);
-    expect(undoTimelineEdit(committed).present.clips).toEqual([clipA]);
+    expect(mainClips(undoTimelineEdit(committed))).toEqual([clipA]);
   });
 
   it('rolls back a cancelled trim without recording history', () => {
@@ -173,7 +209,7 @@ describe('trim history transaction', () => {
     );
     const cancelled = cancelTimelineTrimTransaction(updated);
 
-    expect(cancelled.present.clips).toEqual([clipA]);
+    expect(mainClips(cancelled)).toEqual([clipA]);
     expect(cancelled.past).toEqual([]);
     expect(cancelled.future).toEqual([]);
   });

@@ -1,12 +1,22 @@
-export interface TimelineClip {
+export type TimelineClipKind = 'video' | 'image';
+
+// Dải nguồn dùng chung cho clip trên track và cho đoạn phát đã làm phẳng.
+export interface TimelineSourceRange {
   id: string;
-  mediaId: string;
+  mediaId: string | null;
   trimStart: number;
   trimEnd: number;
 }
 
-export interface TimelinePosition {
-  clip: TimelineClip;
+export interface TimelineClip extends TimelineSourceRange {
+  mediaId: string;
+  kind: TimelineClipKind;
+  // Vị trí bắt đầu trên timeline (giây); track chính luôn xếp liền nhau từ 0.
+  start: number;
+}
+
+export interface TimelinePosition<T extends TimelineSourceRange = TimelineSourceRange> {
+  clip: T;
   clipIndex: number;
   clipStart: number;
   clipEnd: number;
@@ -15,13 +25,6 @@ export interface TimelinePosition {
 }
 
 export type TimelineTrimEdge = 'start' | 'end';
-export type TimelineCutSide = 'left' | 'right';
-
-export interface TimelineCutPosition {
-  clip: TimelineClip;
-  clipStart: number;
-  sourceTime: number;
-}
 
 export interface TimelineZoomRange {
   minimum: number;
@@ -38,7 +41,7 @@ const minimumTimelinePixelsPerSecond = 0.01;
 const minimumRulerLabelSpacing = 84;
 const rulerIntervals = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 const sourceTimeEpsilon = 0.001;
-const timelineComparisonEpsilon = 0.000000001;
+export const timelineComparisonEpsilon = 0.000000001;
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
@@ -52,24 +55,11 @@ export function clampTimelineTime(time: number, timelineDuration: number): numbe
   return clamp(time, 0, timelineDuration);
 }
 
-export function createTimelineClip(mediaId: string, duration: number | null): TimelineClip | null {
-  if (duration === null || !Number.isFinite(duration) || duration <= 0) {
-    return null;
-  }
-
-  return {
-    id: crypto.randomUUID(),
-    mediaId,
-    trimStart: 0,
-    trimEnd: duration,
-  };
-}
-
-export function getTimelineClipDuration(clip: TimelineClip): number {
+export function getTimelineClipDuration(clip: TimelineSourceRange): number {
   return Math.max(0, clip.trimEnd - clip.trimStart);
 }
 
-export function getTimelineDuration(clips: TimelineClip[]): number {
+export function getTimelineDuration(clips: readonly TimelineSourceRange[]): number {
   return clips.reduce((duration, clip) => duration + getTimelineClipDuration(clip), 0);
 }
 
@@ -115,30 +105,6 @@ export function clampTimelinePixelsPerSecond(
     : range.minimum;
 }
 
-// Kéo mép phải thì các clip phía sau dồn theo, nên chỉ playhead là mốc cố định để hút.
-export function getTimelineTrimSnapTargets(
-  clips: TimelineClip[],
-  clipId: string,
-  edge: TimelineTrimEdge,
-  playheadTime: number,
-): number[] {
-  const clipIndex = clips.findIndex((clip) => clip.id === clipId);
-
-  if (clipIndex === -1) {
-    return [];
-  }
-
-  if (edge === 'end') {
-    return [playheadTime];
-  }
-
-  const boundaries = getTimelineClipBoundaries(clips).filter(
-    (_, index) => index !== clipIndex && index !== clipIndex + 1,
-  );
-
-  return [playheadTime, ...boundaries];
-}
-
 export function snapTimelineTime(
   time: number,
   targets: readonly number[],
@@ -159,12 +125,12 @@ export function snapTimelineTime(
   return snappedTime;
 }
 
-export function trimTimelineClip(
-  clip: TimelineClip,
+export function trimTimelineClip<T extends TimelineSourceRange>(
+  clip: T,
   edge: TimelineTrimEdge,
   requestedSourceTime: number,
   mediaDuration: number,
-): TimelineClip {
+): T {
   if (
     !Number.isFinite(requestedSourceTime) ||
     !Number.isFinite(mediaDuration) ||
@@ -197,7 +163,7 @@ export function trimTimelineClip(
   return trimEnd === clip.trimEnd ? clip : { ...clip, trimEnd };
 }
 
-export function canSplitTimelineClip(clip: TimelineClip, sourceTime: number): boolean {
+export function canSplitTimelineClip(clip: TimelineSourceRange, sourceTime: number): boolean {
   if (!Number.isFinite(sourceTime)) {
     return false;
   }
@@ -211,85 +177,11 @@ export function canSplitTimelineClip(clip: TimelineClip, sourceTime: number): bo
   );
 }
 
-// Clip nằm dưới playhead và có thể cắt tại đó; không cần chọn clip trước như CapCut.
-export function getTimelineCutPosition(
-  clips: TimelineClip[],
-  globalTime: number,
-): TimelineCutPosition | null {
-  const position = getTimelinePositionAtTime(clips, globalTime);
-
-  if (!position) {
-    return null;
-  }
-
-  const sourceTime = position.clip.trimStart + position.localOffset;
-
-  return canSplitTimelineClip(position.clip, sourceTime)
-    ? { clip: position.clip, clipStart: position.clipStart, sourceTime }
-    : null;
-}
-
-export function removeTimelineClipSide(
-  clips: TimelineClip[],
-  clipId: string,
-  side: TimelineCutSide,
-  sourceTime: number,
-): TimelineClip[] | null {
-  const clipIndex = clips.findIndex((clip) => clip.id === clipId);
-  const clip = clips[clipIndex];
-
-  if (!clip || !canSplitTimelineClip(clip, sourceTime)) {
-    return null;
-  }
-
-  const trimmedClip =
-    side === 'left' ? { ...clip, trimStart: sourceTime } : { ...clip, trimEnd: sourceTime };
-
-  return clips.map((item, index) => (index === clipIndex ? trimmedClip : item));
-}
-
-export function splitTimelineClip(
-  clips: TimelineClip[],
-  clipId: string,
-  sourceTime: number,
-  leftClipId: string,
-  rightClipId: string,
-): TimelineClip[] | null {
-  const clipIndex = clips.findIndex((clip) => clip.id === clipId);
-  const clip = clips[clipIndex];
-  const idsAreValid =
-    leftClipId.length > 0 &&
-    rightClipId.length > 0 &&
-    leftClipId !== rightClipId &&
-    !clips.some((item) => item.id === leftClipId || item.id === rightClipId);
-
-  if (!clip || !idsAreValid || !canSplitTimelineClip(clip, sourceTime)) {
-    return null;
-  }
-
-  const leftClip: TimelineClip = {
-    ...clip,
-    id: leftClipId,
-    trimEnd: sourceTime,
-  };
-  const rightClip: TimelineClip = {
-    ...clip,
-    id: rightClipId,
-    trimStart: sourceTime,
-  };
-
-  return [...clips.slice(0, clipIndex), leftClip, rightClip, ...clips.slice(clipIndex + 1)];
-}
-
-export function deleteTimelineClip(clips: TimelineClip[], clipId: string): TimelineClip[] {
-  return clips.filter((clip) => clip.id !== clipId);
-}
-
-export function getTimelinePositionAtTime(
-  clips: TimelineClip[],
+export function getTimelinePositionAtTime<T extends TimelineSourceRange>(
+  clips: readonly T[],
   globalTime: number,
   mediaDurations?: ReadonlyMap<string, number | null>,
-): TimelinePosition | null {
+): TimelinePosition<T> | null {
   const timelineDuration = getTimelineDuration(clips);
 
   if (timelineDuration <= 0) {
@@ -298,7 +190,7 @@ export function getTimelinePositionAtTime(
 
   const safeGlobalTime = clampTimelineTime(globalTime, timelineDuration);
   let clipStart = 0;
-  let lastPosition: TimelinePosition | null = null;
+  let lastPosition: TimelinePosition<T> | null = null;
 
   for (let clipIndex = 0; clipIndex < clips.length; clipIndex += 1) {
     const clip = clips[clipIndex];
@@ -315,7 +207,7 @@ export function getTimelinePositionAtTime(
 
     const clipEnd = clipStart + clipDuration;
     const localOffset = clamp(safeGlobalTime - clipStart, 0, clipDuration);
-    const mediaDuration = mediaDurations?.get(clip.mediaId);
+    const mediaDuration = clip.mediaId === null ? undefined : mediaDurations?.get(clip.mediaId);
     const sourceLimit =
       mediaDuration !== null &&
       mediaDuration !== undefined &&
@@ -384,38 +276,17 @@ export function formatTimelineTime(time: number): string {
   return `${String(minutes).padStart(2, '0')}:${secondText}`;
 }
 
-export function getTimelineClipStart(clips: TimelineClip[], clipIndex: number): number {
+export function getTimelineClipStart(
+  clips: readonly TimelineSourceRange[],
+  clipIndex: number,
+): number {
   return clips
     .slice(0, Math.max(0, clipIndex))
     .reduce((start, clip) => start + getTimelineClipDuration(clip), 0);
 }
 
-export function getTimelineClipEnd(clips: TimelineClip[], clipIndex: number): number {
-  const clip = clips[clipIndex];
-  return clip ? getTimelineClipStart(clips, clipIndex) + getTimelineClipDuration(clip) : 0;
-}
-
-export function getTimelineClipWidth(clip: TimelineClip, pixelsPerSecond: number): number {
+export function getTimelineClipWidth(clip: TimelineSourceRange, pixelsPerSecond: number): number {
   return getTimelineClipDuration(clip) * pixelsPerSecond;
-}
-
-export function getTimelineClipBoundaries(clips: TimelineClip[]): number[] {
-  const boundaries = [0];
-
-  for (const clip of clips) {
-    boundaries.push((boundaries.at(-1) ?? 0) + getTimelineClipDuration(clip));
-  }
-
-  return boundaries;
-}
-
-export function insertTimelineClip(
-  clips: TimelineClip[],
-  clip: TimelineClip,
-  insertionIndex: number,
-): TimelineClip[] {
-  const safeIndex = Math.min(Math.max(0, insertionIndex), clips.length);
-  return [...clips.slice(0, safeIndex), clip, ...clips.slice(safeIndex)];
 }
 
 export function getTimelineRulerInterval(pixelsPerSecond: number): number {

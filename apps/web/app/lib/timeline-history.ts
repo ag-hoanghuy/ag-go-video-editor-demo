@@ -1,7 +1,8 @@
 import type { TimelineClip } from './timeline';
+import { createTimelineTracks, type TimelineTrack } from './timeline-tracks';
 
 export interface TimelineHistorySnapshot {
-  clips: TimelineClip[];
+  tracks: TimelineTrack[];
   selectedClipId: string | null;
 }
 
@@ -16,7 +17,10 @@ export const timelineHistoryLimit = 50;
 
 function cloneTimelineSnapshot(snapshot: TimelineHistorySnapshot): TimelineHistorySnapshot {
   return {
-    clips: snapshot.clips.map((clip) => ({ ...clip })),
+    tracks: snapshot.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => ({ ...clip })),
+    })),
     selectedClipId: snapshot.selectedClipId,
   };
 }
@@ -31,8 +35,26 @@ function timelineClipsEqual(left: TimelineClip[], right: TimelineClip[]): boolea
         otherClip !== undefined &&
         clip.id === otherClip.id &&
         clip.mediaId === otherClip.mediaId &&
+        clip.kind === otherClip.kind &&
+        clip.start === otherClip.start &&
         clip.trimStart === otherClip.trimStart &&
         clip.trimEnd === otherClip.trimEnd
+      );
+    })
+  );
+}
+
+function timelineTracksEqual(left: TimelineTrack[], right: TimelineTrack[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((track, index) => {
+      const otherTrack = right[index];
+
+      return (
+        otherTrack !== undefined &&
+        track.id === otherTrack.id &&
+        track.muted === otherTrack.muted &&
+        timelineClipsEqual(track.clips, otherTrack.clips)
       );
     })
   );
@@ -46,7 +68,7 @@ function appendPastSnapshot(
 }
 
 export function createTimelineHistoryState(
-  snapshot: TimelineHistorySnapshot = { clips: [], selectedClipId: null },
+  snapshot: TimelineHistorySnapshot = { tracks: createTimelineTracks(), selectedClipId: null },
 ): TimelineHistoryState {
   return {
     past: [],
@@ -64,7 +86,7 @@ export function commitTimelineEdit(
     return state;
   }
 
-  if (timelineClipsEqual(state.present.clips, snapshot.clips)) {
+  if (timelineTracksEqual(state.present.tracks, snapshot.tracks)) {
     return state.present.selectedClipId === snapshot.selectedClipId
       ? state
       : { ...state, present: cloneTimelineSnapshot(snapshot) };
@@ -154,7 +176,7 @@ export function updateTimelineTrimTransaction(
   }
 
   if (
-    timelineClipsEqual(state.present.clips, snapshot.clips) &&
+    timelineTracksEqual(state.present.tracks, snapshot.tracks) &&
     state.present.selectedClipId === snapshot.selectedClipId
   ) {
     return state;
@@ -173,7 +195,7 @@ export function commitTimelineTrimTransaction(state: TimelineHistoryState): Time
     return state;
   }
 
-  if (timelineClipsEqual(transactionStart.clips, state.present.clips)) {
+  if (timelineTracksEqual(transactionStart.tracks, state.present.tracks)) {
     return {
       ...state,
       trimTransactionStart: null,
