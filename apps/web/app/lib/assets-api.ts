@@ -105,7 +105,8 @@ function isAssetResponse(value: unknown): value is AssetResponse {
     isNullableNumber(value.durationSeconds) &&
     isNullableNumber(value.width) &&
     isNullableNumber(value.height) &&
-    (value.contentUrl === null || typeof value.contentUrl === 'string')
+    (value.contentUrl === null || typeof value.contentUrl === 'string') &&
+    (value.thumbnailUrl === null || typeof value.thumbnailUrl === 'string')
   );
 }
 

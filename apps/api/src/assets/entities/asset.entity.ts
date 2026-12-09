@@ -37,6 +37,9 @@ export class AssetEntity {
   @Column({ name: 'video_codec', type: 'varchar', length: 50, nullable: true })
   videoCodec!: string | null;
 
+  @Column({ name: 'thumbnail_key', type: 'varchar', length: 500, nullable: true })
+  thumbnailKey!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

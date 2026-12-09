@@ -133,6 +133,10 @@ const failedUploadMessage = 'Tệp tải lên không hợp lệ. Hãy xóa và t
 export function createLibraryMediaItem(asset: AssetResponse): LocalMediaItem {
   const contentUrl = asset.contentUrl ?? '';
   const isReady = asset.status === 'ready' && contentUrl !== '';
+  const thumbnailUrl = asset.kind === 'image' ? contentUrl : asset.thumbnailUrl;
+  // Máy chủ đã có thời lượng và thumbnail thì không cần mở video trong trình duyệt để tạo lại.
+  const needsBrowserProcessing =
+    asset.kind === 'video' && (asset.durationSeconds === null || !asset.thumbnailUrl);
 
   return {
     id: asset.id,
@@ -143,8 +147,8 @@ export function createLibraryMediaItem(asset: AssetResponse): LocalMediaItem {
     file: null,
     objectUrl: contentUrl,
     duration: asset.durationSeconds,
-    thumbnailUrl: isReady && asset.kind === 'image' ? contentUrl : null,
-    status: isReady ? (asset.kind === 'image' ? 'ready' : 'processing') : 'error',
+    thumbnailUrl: isReady ? thumbnailUrl : null,
+    status: isReady ? (needsBrowserProcessing ? 'processing' : 'ready') : 'error',
     errorMessage: null,
     assetId: asset.id,
     upload: isReady

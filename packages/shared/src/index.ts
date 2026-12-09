@@ -58,6 +58,7 @@ export interface AssetResponse {
   height: number | null;
   videoCodec: string | null;
   contentUrl: string | null;
+  thumbnailUrl: string | null;
   createdAt: string;
 }
 

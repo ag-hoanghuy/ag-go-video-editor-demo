@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { Repository } from 'typeorm';
 import { StorageService } from '../storage/storage.service';
 import { createOriginalAssetObjectKey } from './asset-object-key';
-import { toAssetResponse } from './asset-response';
+import { createAssetResponse } from './asset-response';
 import { AssetUploadSessionEntity } from './entities/asset-upload-session.entity';
 import { AssetEntity } from './entities/asset.entity';
 
@@ -55,14 +55,7 @@ export class AssetsService {
 
     return {
       assets: await Promise.all(
-        assets.map(async (asset) =>
-          toAssetResponse(
-            asset,
-            asset.status === 'ready'
-              ? await this.storageService.createPresignedContentUrl(asset.storageKey)
-              : null,
-          ),
-        ),
+        assets.map((asset) => createAssetResponse(asset, this.storageService)),
       ),
     };
   }
@@ -78,6 +71,11 @@ export class AssetsService {
     }
 
     await this.storageService.deleteObject(asset.storageKey);
+
+    if (asset.thumbnailKey) {
+      await this.storageService.deleteObject(asset.thumbnailKey);
+    }
+
     await this.assets.delete({ id: asset.id });
   }
 

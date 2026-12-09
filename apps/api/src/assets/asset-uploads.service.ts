@@ -23,7 +23,8 @@ import {
   isFilenameMatchingContentType,
 } from './asset-content-type';
 import { createOriginalAssetObjectKey } from './asset-object-key';
-import { toAssetResponse } from './asset-response';
+import { createAssetResponse } from './asset-response';
+import { AssetThumbnailsService } from './asset-thumbnails.service';
 import { ASSET_UPLOAD_CONFIG, type AssetUploadConfig } from './asset-upload.config';
 import { AssetUploadSessionEntity } from './entities/asset-upload-session.entity';
 import { AssetEntity } from './entities/asset.entity';
@@ -52,6 +53,7 @@ export class AssetUploadsService {
     private readonly sessions: Repository<AssetUploadSessionEntity>,
     private readonly storageService: StorageService,
     private readonly ffmpegService: FfmpegService,
+    private readonly assetThumbnails: AssetThumbnailsService,
     @Inject(ASSET_UPLOAD_CONFIG) private readonly config: AssetUploadConfig,
   ) {}
 
@@ -89,6 +91,7 @@ export class AssetUploadsService {
         width: null,
         height: null,
         videoCodec: null,
+        thumbnailKey: null,
       }),
     );
     const session = await this.sessions.save(
@@ -145,7 +148,7 @@ export class AssetUploadsService {
     const existingAsset = await this.assets.findOneBy({ id: assetId });
 
     if (existingAsset?.status === 'ready') {
-      return this.toReadyAssetResponse(existingAsset);
+      return createAssetResponse(existingAsset, this.storageService);
     }
 
     const { asset, session } = await this.getUploadingSession(assetId);
@@ -179,15 +182,9 @@ export class AssetUploadsService {
     await this.applyProbeResult(asset);
     session.status = 'completed';
     await this.sessions.save(session);
+    await this.assetThumbnails.createThumbnail(asset);
 
-    return this.toReadyAssetResponse(asset);
-  }
-
-  private async toReadyAssetResponse(asset: AssetEntity): Promise<AssetResponse> {
-    return toAssetResponse(
-      asset,
-      await this.storageService.createPresignedContentUrl(asset.storageKey),
-    );
+    return createAssetResponse(asset, this.storageService);
   }
 
   private validateUploadRequest(request: CreateAssetUploadSessionRequest): void {

@@ -4,6 +4,7 @@ import { FindOperator, type Repository } from 'typeorm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FfmpegService, MediaProbeResult } from '../ffmpeg/ffmpeg.service';
 import type { StorageService, StoredPart } from '../storage/storage.service';
+import type { AssetThumbnailsService } from './asset-thumbnails.service';
 import { AssetUploadsService } from './asset-uploads.service';
 import { AssetUploadSessionEntity } from './entities/asset-upload-session.entity';
 import { AssetEntity } from './entities/asset.entity';
@@ -56,7 +57,7 @@ function createStorage(storedParts: StoredPart[] = [], objectSize: number | null
   return {
     createPresignedPutUrl: vi.fn(async () => ({ url: signedUrl, expiresIn: 900 })),
     createPresignedGetUrl: vi.fn(async () => ({ url: signedUrl, expiresIn: 900 })),
-    createPresignedContentUrl: vi.fn(async () => `${signedUrl}&content=1`),
+    createPresignedContentUrl: vi.fn(async (key: string) => `${signedUrl}&key=${key}`),
     createMultipartUpload: vi.fn(async () => 'upload-1'),
     createPresignedUploadPartUrl: vi.fn(async (_key: string, _id: string, part: number) => ({
       url: `${signedUrl}&part=${part}`,
@@ -86,15 +87,21 @@ function setup(
   const sessions = createRepository<AssetUploadSessionEntity & Row>();
   const storage = createStorage(options.storedParts, options.objectSize ?? null);
   const ffmpeg = { probeMedia: vi.fn(options.probe ?? (async () => videoProbe)) };
+  const thumbnails = {
+    createThumbnail: vi.fn(async (asset: AssetEntity) => {
+      asset.thumbnailKey = `video-editor-demo/assets/${asset.id}/thumbnail.jpg`;
+    }),
+  };
   const service = new AssetUploadsService(
     assets as unknown as Repository<AssetEntity>,
     sessions as unknown as Repository<AssetUploadSessionEntity>,
     storage as unknown as StorageService,
     ffmpeg as unknown as FfmpegService,
+    thumbnails as unknown as AssetThumbnailsService,
     { maximumUploadBytes: 20 * 1024 * mebibyte },
   );
 
-  return { assets, sessions, storage, ffmpeg, service };
+  return { assets, sessions, storage, ffmpeg, thumbnails, service };
 }
 
 const smallVideo = {
@@ -197,8 +204,10 @@ describe('AssetUploadsService.complete', () => {
       height: 1080,
       videoCodec: 'h264',
       sizeBytes,
-      contentUrl: `${signedUrl}&content=1`,
+      contentUrl: `${signedUrl}&key=video-editor-demo/assets/${session.assetId}/original.mov`,
+      thumbnailUrl: `${signedUrl}&key=video-editor-demo/assets/${session.assetId}/thumbnail.jpg`,
     });
+    expect(context.thumbnails.createThumbnail).toHaveBeenCalledOnce();
     expect(context.sessions.rows.values().next().value?.status).toBe('completed');
   });
 

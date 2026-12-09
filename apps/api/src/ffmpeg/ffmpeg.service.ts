@@ -12,6 +12,13 @@ interface TrimVideoOptions {
   end: number;
 }
 
+interface ExtractVideoThumbnailOptions {
+  input: string;
+  outputPath: string;
+  atSeconds: number;
+  maximumSize: number;
+}
+
 export interface MediaProbeResult {
   durationSeconds: number | null;
   width: number | null;
@@ -80,6 +87,27 @@ export class FfmpegService {
       height: parsePositiveNumber(videoStream?.height),
       videoCodec: videoStream?.codec_name ?? null,
     };
+  }
+
+  // Đặt -ss trước -i để ffmpeg nhảy thẳng tới vị trí bằng HTTP range, không đọc từ đầu file.
+  async extractVideoThumbnail(options: ExtractVideoThumbnailOptions): Promise<void> {
+    await this.runProcess('ffmpeg', [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-ss',
+      formatSeconds(options.atSeconds),
+      '-i',
+      options.input,
+      '-frames:v',
+      '1',
+      '-vf',
+      `scale=${options.maximumSize}:${options.maximumSize}:force_original_aspect_ratio=decrease`,
+      '-q:v',
+      '4',
+      options.outputPath,
+    ]);
   }
 
   async trimVideo(options: TrimVideoOptions): Promise<void> {

@@ -141,6 +141,10 @@ docker run -d --name video-editor-postgres -e POSTGRES_USER=editor \
   tiếp từ các phần đã lưu trên R2.
 - Khi hoàn tất, API kiểm tra dung lượng object và chạy `ffprobe` qua URL ký để lấy thời lượng, kích
   thước, codec; tệp không đọc được bị đánh dấu `failed`.
+- Với video, API dùng FFmpeg cắt một ảnh JPG (cạnh dài tối đa 480px) lưu ở
+  `video-editor-demo/assets/{assetId}/thumbnail.jpg`; danh sách thư viện trả `thumbnailUrl` để web hiện
+  ngay khi nạp lại trang. Video tải lên trước đó được tạo bù khi API khởi động. Tạo thumbnail lỗi không
+  làm hỏng asset: web tự tạo ảnh xem trước như cũ.
 - Object key: `video-editor-demo/assets/{assetId}/original.{mp4|mov|jpg|png|webp}`. Media gốc không bị
   ghi đè.
 - Phần tải dở bị bỏ (không tiếp tục) được R2 tự dọn theo lifecycle mặc định của bucket.
