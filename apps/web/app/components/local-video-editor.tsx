@@ -915,19 +915,24 @@ export function LocalVideoEditor() {
       sourceTime: previewControlMode === 'timeline' ? (timelinePosition?.sourceTime ?? null) : null,
     };
   }, [previewControlMode, previewMedia, previewRequestVersion, timelinePosition?.sourceTime]);
-  const { activePlayerIndex, pauseTimelinePlayback, playTimeline } = useLocalVideoPreview(
-    previewPlayerRefs,
-    {
-      clips: timelineClips,
-      currentTimelineTime: safeTimelineTime,
-      isPlaying,
-      mediaItems: editorState.mediaItems,
-      target: previewTarget,
-      onIsPlayingChange: setIsPlaying,
-      onPlaybackError: setPlaybackError,
-      onTimelineTimeChange: setCurrentTimelineTime,
-    },
-  );
+  const {
+    activePlayerIndex,
+    beginTimelineScrub,
+    cancelTimelineScrub,
+    endTimelineScrub,
+    pauseTimelinePlayback,
+    playTimeline,
+    requestTimelineScrub,
+  } = useLocalVideoPreview(previewPlayerRefs, {
+    clips: timelineClips,
+    currentTimelineTime: safeTimelineTime,
+    isPlaying,
+    mediaItems: editorState.mediaItems,
+    target: previewTarget,
+    onIsPlayingChange: setIsPlaying,
+    onPlaybackError: setPlaybackError,
+    onTimelineTimeChange: setCurrentTimelineTime,
+  });
 
   const handleToggleTimelinePlayback = () => {
     if (isPlaying) {
@@ -965,6 +970,24 @@ export function LocalVideoEditor() {
     setCurrentTimelineTime(clampTimelineTime(time, timelineDuration));
     setPreviewControlMode('timeline');
     setPreviewRequestVersion((version) => version + 1);
+  };
+
+  const handleTimelineScrubStart = () => {
+    beginTimelineScrub();
+    setPlaybackError(null);
+    setPreviewControlMode('timeline');
+  };
+
+  const handleTimelineScrubMove = (time: number) => {
+    requestTimelineScrub(time);
+  };
+
+  const handleTimelineScrubEnd = (time: number) => {
+    endTimelineScrub(time);
+  };
+
+  const handleTimelineScrubCancel = () => {
+    cancelTimelineScrub();
   };
 
   const handleTimelineClipSelect = (clip: TimelineClip) => {
@@ -1165,6 +1188,10 @@ export function LocalVideoEditor() {
             onDeleteSelectedClip={handleDeleteSelectedClip}
             onRedo={handleRedoTimeline}
             onSeek={handleTimelineSeek}
+            onScrubStart={handleTimelineScrubStart}
+            onScrubMove={handleTimelineScrubMove}
+            onScrubEnd={handleTimelineScrubEnd}
+            onScrubCancel={handleTimelineScrubCancel}
             onSelectClip={handleTimelineClipSelect}
             onSplitSelectedClip={handleSplitSelectedClip}
             onTrimCancel={handleTimelineTrimCancel}

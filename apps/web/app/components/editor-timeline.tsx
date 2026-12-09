@@ -37,6 +37,10 @@ interface EditorTimelineProps {
   onDeleteSelectedClip: () => void;
   onRedo: () => void;
   onSeek: (time: number) => void;
+  onScrubStart: () => void;
+  onScrubMove: (time: number) => void;
+  onScrubEnd: (time: number) => void;
+  onScrubCancel: () => void;
   onSelectClip: (clip: TimelineClip) => void;
   onSplitSelectedClip: () => void;
   onTrimCancel: () => void;
@@ -180,6 +184,10 @@ export function EditorTimeline({
   onDeleteSelectedClip,
   onRedo,
   onSeek,
+  onScrubStart,
+  onScrubMove,
+  onScrubEnd,
+  onScrubCancel,
   onSelectClip,
   onSplitSelectedClip,
   onTrimCancel,
@@ -347,7 +355,10 @@ export function EditorTimeline({
               <TimelinePlayhead
                 currentTime={currentTimelineTime}
                 positionX={playheadX}
-                onScrubClientX={(clientX) => onSeek(getTimeAtClientX(clientX))}
+                onScrubStart={onScrubStart}
+                onScrubMove={(clientX) => onScrubMove(getTimeAtClientX(clientX))}
+                onScrubEnd={(clientX) => onScrubEnd(getTimeAtClientX(clientX))}
+                onScrubCancel={onScrubCancel}
               />
             ) : null}
           </div>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 import type { LocalMediaItem } from '../lib/local-media';
+import { createScrubSeekScheduler, type ScrubSeekScheduler } from '../lib/scrub-seek-scheduler';
 import {
   getNextTimelinePlaybackPosition,
   getTimelinePlaybackPosition,
@@ -57,7 +58,39 @@ interface PreloadedClip {
   preparation: Promise<PreparedPlayer>;
 }
 
+interface TimelineScrubTarget {
+  timelineTime: number;
+  clipId: string;
+  mediaId: string;
+  objectUrl: string;
+  sourceTime: number;
+}
+
+interface ScrubSourceContext {
+  mediaId: string;
+  objectUrl: string;
+  generation: number;
+  controller: AbortController;
+}
+
 const sourceTimeTolerance = 0.0005;
+
+function areScrubTargetsEqual(left: TimelineScrubTarget, right: TimelineScrubTarget): boolean {
+  return (
+    left.timelineTime === right.timelineTime &&
+    left.clipId === right.clipId &&
+    left.mediaId === right.mediaId &&
+    left.objectUrl === right.objectUrl &&
+    left.sourceTime === right.sourceTime
+  );
+}
+
+function areScrubTargetSourcesEqual(
+  left: TimelineScrubTarget,
+  right: TimelineScrubTarget,
+): boolean {
+  return left.mediaId === right.mediaId && left.objectUrl === right.objectUrl;
+}
 
 function createAbortError(): DOMException {
   return new DOMException('Đã hủy cập nhật xem trước.', 'AbortError');
@@ -168,8 +201,12 @@ export function useLocalVideoPreview(
   options: UseLocalVideoPreviewOptions,
 ): {
   activePlayerIndex: PreviewPlayerIndex;
+  beginTimelineScrub: () => void;
+  cancelTimelineScrub: () => void;
+  endTimelineScrub: (timelineTime: number) => void;
   playTimeline: () => Promise<void>;
-  pauseTimelinePlayback: () => void;
+  pauseTimelinePlayback: () => number;
+  requestTimelineScrub: (timelineTime: number) => void;
 } {
   const [activePlayerIndex, setActivePlayerIndex] = useState<PreviewPlayerIndex>(0);
   const activePlayerIndexRef = useRef<PreviewPlayerIndex>(0);
@@ -186,6 +223,14 @@ export function useLocalVideoPreview(
     { mediaId: null, objectUrl: null },
   ]);
   const preloadedClipRef = useRef<PreloadedClip | null>(null);
+  const scrubOwnedRef = useRef(false);
+  const scrubSessionActiveRef = useRef(false);
+  const latestScrubTargetRef = useRef<TimelineScrubTarget | null>(null);
+  const scrubSchedulerRef = useRef<ScrubSeekScheduler<TimelineScrubTarget> | null>(null);
+  const scrubSourceGenerationRef = useRef(0);
+  const scrubSourceContextRef = useRef<ScrubSourceContext | null>(null);
+  const scrubUiFrameRef = useRef<number | null>(null);
+  const pendingScrubUiTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
     optionsRef.current = options;
@@ -299,6 +344,238 @@ export function useLocalVideoPreview(
   const findMedia = useCallback((mediaId: string) => {
     return optionsRef.current.mediaItems.find((media) => media.id === mediaId) ?? null;
   }, []);
+
+  const deriveTimelineScrubTarget = useCallback((timelineTime: number) => {
+    const { clips, mediaItems } = optionsRef.current;
+    const position = getTimelinePlaybackPosition(
+      clips,
+      timelineTime,
+      new Map(mediaItems.map((media) => [media.id, media.duration])),
+    );
+
+    if (!position) {
+      return null;
+    }
+
+    const media = mediaItems.find((item) => item.id === position.clip.mediaId);
+
+    if (!media) {
+      return null;
+    }
+
+    return {
+      timelineTime: position.timelineTime,
+      clipId: position.clip.id,
+      mediaId: media.id,
+      objectUrl: media.objectUrl,
+      sourceTime: position.sourceTime,
+    } satisfies TimelineScrubTarget;
+  }, []);
+
+  const getScrubSourceContext = useCallback((target: TimelineScrubTarget) => {
+    const currentContext = scrubSourceContextRef.current;
+
+    if (
+      currentContext?.mediaId === target.mediaId &&
+      currentContext.objectUrl === target.objectUrl &&
+      !currentContext.controller.signal.aborted
+    ) {
+      return currentContext;
+    }
+
+    currentContext?.controller.abort();
+    const context: ScrubSourceContext = {
+      mediaId: target.mediaId,
+      objectUrl: target.objectUrl,
+      generation: ++scrubSourceGenerationRef.current,
+      controller: new AbortController(),
+    };
+    scrubSourceContextRef.current = context;
+    return context;
+  }, []);
+
+  const seekVideoForScrub = useCallback(
+    async (video: HTMLVideoElement, sourceTime: number, signal: AbortSignal) => {
+      while (true) {
+        throwIfAborted(signal);
+
+        if (!video.seeking && Math.abs(video.currentTime - sourceTime) < sourceTimeTolerance) {
+          return;
+        }
+
+        const seekCompleted = waitForVideoEvent(video, 'seeked', signal);
+
+        if (Math.abs(video.currentTime - sourceTime) >= sourceTimeTolerance) {
+          video.currentTime = sourceTime;
+        }
+
+        await seekCompleted;
+        throwIfAborted(signal);
+      }
+    },
+    [],
+  );
+
+  const seekTimelineScrubTarget = useCallback(
+    async (target: TimelineScrubTarget) => {
+      if (!scrubOwnedRef.current) {
+        return;
+      }
+
+      const context = getScrubSourceContext(target);
+      const playerIndex = ([0, 1] as const).find((index) => {
+        const slot = playerSlotsRef.current[index];
+        return slot.mediaId === target.mediaId && slot.objectUrl === target.objectUrl;
+      });
+      const resolvedPlayerIndex = playerIndex ?? getOtherPlayerIndex(activePlayerIndexRef.current);
+      let video = getPlayer(resolvedPlayerIndex);
+
+      if (!video) {
+        return;
+      }
+
+      if (
+        playerIndex === undefined ||
+        video.readyState < HTMLMediaElement.HAVE_METADATA ||
+        video.error
+      ) {
+        const prepared = await preparePlayer(
+          resolvedPlayerIndex,
+          target.mediaId,
+          target.objectUrl,
+          null,
+          context.controller.signal,
+        );
+        video = prepared.video;
+      }
+
+      const latestTarget = latestScrubTargetRef.current;
+
+      if (
+        context.controller.signal.aborted ||
+        scrubSourceContextRef.current !== context ||
+        context.generation !== scrubSourceGenerationRef.current ||
+        !scrubOwnedRef.current ||
+        !latestTarget ||
+        !areScrubTargetSourcesEqual(latestTarget, target)
+      ) {
+        return;
+      }
+
+      await seekVideoForScrub(video, latestTarget.sourceTime, context.controller.signal);
+
+      const currentLatestTarget = latestScrubTargetRef.current;
+
+      if (
+        !context.controller.signal.aborted &&
+        scrubSourceContextRef.current === context &&
+        context.generation === scrubSourceGenerationRef.current &&
+        scrubOwnedRef.current &&
+        currentLatestTarget &&
+        areScrubTargetsEqual(currentLatestTarget, target)
+      ) {
+        showPlayer(resolvedPlayerIndex);
+      }
+    },
+    [getPlayer, getScrubSourceContext, preparePlayer, seekVideoForScrub, showPlayer],
+  );
+
+  const updateScrubTimelineTime = useCallback((timelineTime: number) => {
+    pendingScrubUiTimeRef.current = timelineTime;
+
+    if (scrubUiFrameRef.current !== null) {
+      return;
+    }
+
+    scrubUiFrameRef.current = requestAnimationFrame(() => {
+      scrubUiFrameRef.current = null;
+      const latestTimelineTime = pendingScrubUiTimeRef.current;
+      pendingScrubUiTimeRef.current = null;
+
+      if (latestTimelineTime !== null && scrubOwnedRef.current) {
+        optionsRef.current.onTimelineTimeChange(latestTimelineTime);
+      }
+    });
+  }, []);
+
+  const flushScrubTimelineTime = useCallback((timelineTime?: number) => {
+    if (scrubUiFrameRef.current !== null) {
+      cancelAnimationFrame(scrubUiFrameRef.current);
+      scrubUiFrameRef.current = null;
+    }
+
+    const latestTimelineTime = timelineTime ?? pendingScrubUiTimeRef.current;
+    pendingScrubUiTimeRef.current = null;
+
+    if (latestTimelineTime !== null && latestTimelineTime !== undefined) {
+      optionsRef.current.onTimelineTimeChange(latestTimelineTime);
+    }
+  }, []);
+
+  const resetTimelineScrub = useCallback((releaseOwnership: boolean) => {
+    if (releaseOwnership) {
+      scrubOwnedRef.current = false;
+    }
+
+    scrubSessionActiveRef.current = false;
+    scrubSchedulerRef.current?.reset();
+    latestScrubTargetRef.current = null;
+    scrubSourceContextRef.current?.controller.abort();
+    scrubSourceContextRef.current = null;
+    scrubSourceGenerationRef.current += 1;
+
+    if (scrubUiFrameRef.current !== null) {
+      cancelAnimationFrame(scrubUiFrameRef.current);
+      scrubUiFrameRef.current = null;
+    }
+
+    pendingScrubUiTimeRef.current = null;
+  }, []);
+
+  const requestTimelineScrub = useCallback(
+    (timelineTime: number) => {
+      if (!scrubOwnedRef.current || !scrubSessionActiveRef.current) {
+        return;
+      }
+
+      const target = deriveTimelineScrubTarget(timelineTime);
+
+      if (!target) {
+        return;
+      }
+
+      latestScrubTargetRef.current = target;
+      const sourceContext = scrubSourceContextRef.current;
+
+      if (
+        sourceContext &&
+        (sourceContext.mediaId !== target.mediaId || sourceContext.objectUrl !== target.objectUrl)
+      ) {
+        sourceContext.controller.abort();
+        scrubSourceContextRef.current = null;
+        scrubSourceGenerationRef.current += 1;
+        scrubSchedulerRef.current?.reset();
+      }
+
+      scrubSchedulerRef.current ??= createScrubSeekScheduler(
+        seekTimelineScrubTarget,
+        areScrubTargetsEqual,
+        (failedTarget, error) => {
+          if (
+            scrubOwnedRef.current &&
+            latestScrubTargetRef.current &&
+            areScrubTargetsEqual(latestScrubTargetRef.current, failedTarget) &&
+            !isAbortError(error)
+          ) {
+            optionsRef.current.onPlaybackError('Không thể tải video xem trước.');
+          }
+        },
+      );
+      scrubSchedulerRef.current.request(target);
+      updateScrubTimelineTime(target.timelineTime);
+    },
+    [deriveTimelineScrubTarget, seekTimelineScrubTarget, updateScrubTimelineTime],
+  );
 
   const stopPlaybackWithError = useCallback(
     (error: unknown, generation: number) => {
@@ -549,19 +826,26 @@ export function useLocalVideoPreview(
   }, [schedulePlaybackFrame, transitionToNextClip]);
 
   const pauseTimelinePlayback = useCallback(() => {
+    let pausedTimelineTime = optionsRef.current.currentTimelineTime;
+
+    if (scrubOwnedRef.current && latestScrubTargetRef.current) {
+      pausedTimelineTime = latestScrubTargetRef.current.timelineTime;
+      flushScrubTimelineTime(pausedTimelineTime);
+    }
+
+    resetTimelineScrub(true);
     const context = playbackContextRef.current;
 
     if (context && generationRef.current === context.generation) {
       const video = getPlayer(context.playerIndex);
 
       if (video) {
-        optionsRef.current.onTimelineTimeChange(
-          getTimelineTimeFromPlaybackSource(
-            optionsRef.current.clips,
-            context.clipIndex,
-            video.currentTime,
-          ),
+        pausedTimelineTime = getTimelineTimeFromPlaybackSource(
+          optionsRef.current.clips,
+          context.clipIndex,
+          video.currentTime,
         );
+        optionsRef.current.onTimelineTimeChange(pausedTimelineTime);
       }
     }
 
@@ -571,9 +855,46 @@ export function useLocalVideoPreview(
     playbackRequestedRef.current = false;
     invalidateAsyncOperations();
     optionsRef.current.onIsPlayingChange(false);
-  }, [cancelAnimationFrameLoop, getPlayer, invalidateAsyncOperations, pausePlayers]);
+    return pausedTimelineTime;
+  }, [
+    cancelAnimationFrameLoop,
+    flushScrubTimelineTime,
+    getPlayer,
+    invalidateAsyncOperations,
+    pausePlayers,
+    resetTimelineScrub,
+  ]);
+
+  const beginTimelineScrub = useCallback(() => {
+    const timelineTime = pauseTimelinePlayback();
+    scrubOwnedRef.current = true;
+    scrubSessionActiveRef.current = true;
+    scrubSchedulerRef.current?.reset();
+    requestTimelineScrub(timelineTime);
+  }, [pauseTimelinePlayback, requestTimelineScrub]);
+
+  const endTimelineScrub = useCallback(
+    (timelineTime: number) => {
+      requestTimelineScrub(timelineTime);
+      const target = latestScrubTargetRef.current;
+      flushScrubTimelineTime(target?.timelineTime ?? timelineTime);
+      scrubSessionActiveRef.current = false;
+    },
+    [flushScrubTimelineTime, requestTimelineScrub],
+  );
+
+  const cancelTimelineScrub = useCallback(() => {
+    flushScrubTimelineTime(latestScrubTargetRef.current?.timelineTime);
+    scrubSessionActiveRef.current = false;
+  }, [flushScrubTimelineTime]);
 
   const playTimeline = useCallback(async () => {
+    const scrubTime = scrubOwnedRef.current ? latestScrubTargetRef.current?.timelineTime : null;
+    if (scrubTime !== null && scrubTime !== undefined) {
+      flushScrubTimelineTime(scrubTime);
+    }
+
+    resetTimelineScrub(true);
     const { clips, currentTimelineTime, mediaItems } = optionsRef.current;
     const timelineDuration = getTimelineDuration(clips);
 
@@ -586,7 +907,8 @@ export function useLocalVideoPreview(
       return;
     }
 
-    const startTime = currentTimelineTime >= timelineDuration ? 0 : currentTimelineTime;
+    const requestedStartTime = scrubTime ?? currentTimelineTime;
+    const startTime = requestedStartTime >= timelineDuration ? 0 : requestedStartTime;
     const mediaDurations = new Map(mediaItems.map((media) => [media.id, media.duration]));
     const position = getTimelinePlaybackPosition(clips, startTime, mediaDurations);
 
@@ -659,10 +981,12 @@ export function useLocalVideoPreview(
     cancelAnimationFrameLoop,
     choosePlayerForMedia,
     findMedia,
+    flushScrubTimelineTime,
     invalidateAsyncOperations,
     pausePlayers,
     preparePlayer,
     preloadNextClip,
+    resetTimelineScrub,
     showPlayer,
     stopPlaybackWithError,
   ]);
@@ -705,7 +1029,7 @@ export function useLocalVideoPreview(
   }, [clips, isPlaying, pauseTimelinePlayback]);
 
   useEffect(() => {
-    if (isPlaying || playbackRequestedRef.current) {
+    if (isPlaying || playbackRequestedRef.current || scrubOwnedRef.current) {
       return;
     }
 
@@ -772,6 +1096,7 @@ export function useLocalVideoPreview(
     return () => {
       isMountedRef.current = false;
       playbackRequestedRef.current = false;
+      resetTimelineScrub(true);
       cancelAnimationFrameLoop();
       invalidateAsyncOperations();
       playbackContextRef.current = null;
@@ -787,7 +1112,21 @@ export function useLocalVideoPreview(
         playerSlots[playerIndex] = { mediaId: null, objectUrl: null };
       }
     };
-  }, [cancelAnimationFrameLoop, getPlayer, invalidateAsyncOperations, pausePlayers]);
+  }, [
+    cancelAnimationFrameLoop,
+    getPlayer,
+    invalidateAsyncOperations,
+    pausePlayers,
+    resetTimelineScrub,
+  ]);
 
-  return { activePlayerIndex, playTimeline, pauseTimelinePlayback };
+  return {
+    activePlayerIndex,
+    beginTimelineScrub,
+    cancelTimelineScrub,
+    endTimelineScrub,
+    playTimeline,
+    pauseTimelinePlayback,
+    requestTimelineScrub,
+  };
 }

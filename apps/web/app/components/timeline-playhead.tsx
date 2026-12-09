@@ -4,13 +4,19 @@ import { formatTimelineTime } from '../lib/timeline';
 interface TimelinePlayheadProps {
   currentTime: number;
   positionX: number;
-  onScrubClientX: (clientX: number) => void;
+  onScrubStart: () => void;
+  onScrubMove: (clientX: number) => void;
+  onScrubEnd: (clientX: number) => void;
+  onScrubCancel: () => void;
 }
 
 export function TimelinePlayhead({
   currentTime,
   positionX,
-  onScrubClientX,
+  onScrubStart,
+  onScrubMove,
+  onScrubEnd,
+  onScrubCancel,
 }: TimelinePlayheadProps) {
   const activePointerIdRef = useRef<number | null>(null);
   const pointerOffsetXRef = useRef(0);
@@ -27,6 +33,7 @@ export function TimelinePlayhead({
     pointerOffsetXRef.current = event.clientX - (rectangle.left + rectangle.width / 2);
     activePointerIdRef.current = event.pointerId;
     event.currentTarget.setPointerCapture(event.pointerId);
+    onScrubStart();
     setIsScrubbing(true);
   };
 
@@ -37,7 +44,7 @@ export function TimelinePlayhead({
 
     event.preventDefault();
     event.stopPropagation();
-    onScrubClientX(event.clientX - pointerOffsetXRef.current);
+    onScrubMove(event.clientX - pointerOffsetXRef.current);
   };
 
   const finishScrubbing = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -47,14 +54,15 @@ export function TimelinePlayhead({
 
     event.preventDefault();
     event.stopPropagation();
-    onScrubClientX(event.clientX - pointerOffsetXRef.current);
+    onScrubEnd(event.clientX - pointerOffsetXRef.current);
+
+    activePointerIdRef.current = null;
+    pointerOffsetXRef.current = 0;
 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
 
-    activePointerIdRef.current = null;
-    pointerOffsetXRef.current = 0;
     setIsScrubbing(false);
   };
 
@@ -65,13 +73,14 @@ export function TimelinePlayhead({
 
     event.preventDefault();
     event.stopPropagation();
+    activePointerIdRef.current = null;
+    pointerOffsetXRef.current = 0;
 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
 
-    activePointerIdRef.current = null;
-    pointerOffsetXRef.current = 0;
+    onScrubCancel();
     setIsScrubbing(false);
   };
 
@@ -79,6 +88,7 @@ export function TimelinePlayhead({
     if (activePointerIdRef.current === event.pointerId) {
       activePointerIdRef.current = null;
       pointerOffsetXRef.current = 0;
+      onScrubCancel();
       setIsScrubbing(false);
     }
   };
