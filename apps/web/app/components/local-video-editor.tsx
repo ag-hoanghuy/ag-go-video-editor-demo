@@ -25,6 +25,7 @@ import type { AssetResponse } from '@ag-go-video-editor/shared';
 import { useFilmstripFrameManager } from '../hooks/use-filmstrip-frame-manager';
 import { useMediaUploads } from '../hooks/use-media-uploads';
 import { useThrottledValue } from '../hooks/use-throttled-value';
+import { useTimelineAudioLayers } from '../hooks/use-timeline-audio-layers';
 import { useVideoLoading } from '../hooks/use-video-loading';
 import {
   useLocalVideoPreview,
@@ -1109,6 +1110,13 @@ export function LocalVideoEditor() {
     onIsPlayingChange: setIsPlaying,
     onPlaybackError: setPlaybackError,
     onTimelineTimeChange: setCurrentTimelineTime,
+  });
+  useTimelineAudioLayers({
+    tracks: timelineTracks,
+    segments: playbackSegments,
+    mediaItems: editorState.mediaItems,
+    isPlaying,
+    timelineTime: safeTimelineTime,
   });
 
   const handleToggleTimelinePlayback = () => {
