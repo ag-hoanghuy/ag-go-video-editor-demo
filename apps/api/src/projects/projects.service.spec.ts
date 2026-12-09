@@ -182,6 +182,75 @@ describe('ProjectsService', () => {
     await expect(save({ tracks: [...timeline().tracks].reverse() })).rejects.toThrow('track chính');
   });
 
+  it('lưu clip chữ trên track phủ cùng vị trí, kích thước và tỉ lệ khung', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+    const base = timeline();
+    const withText = {
+      canvas: { width: 1080, height: 1920 },
+      tracks: [
+        {
+          ...base.tracks[0]!,
+          clips: [{ ...base.tracks[0]!.clips[0]!, transform: { scale: 0.5, x: 0.2, y: -0.3 } }],
+        },
+        {
+          id: 'text',
+          muted: false,
+          clips: [
+            {
+              id: 'clip-t',
+              kind: 'text' as const,
+              start: 1,
+              trimStart: 0,
+              trimEnd: 5,
+              text: { content: 'Xin chào', size: 12, color: '#FFCC00', bold: true },
+            },
+          ],
+        },
+      ],
+    };
+
+    await expect(
+      service.saveProject(project.id, { version: 1, name: 'A', timeline: withText }),
+    ).resolves.toMatchObject({ version: 2, timeline: withText });
+  });
+
+  it('từ chối clip chữ trên track chính hoặc thiếu nội dung', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+    const textClip = { id: 'clip-t', kind: 'text' as const, start: 0, trimStart: 0, trimEnd: 5 };
+
+    await expect(
+      service.saveProject(project.id, {
+        version: 1,
+        name: 'A',
+        timeline: {
+          tracks: [
+            {
+              id: 'main',
+              muted: false,
+              clips: [
+                { ...textClip, text: { content: 'x', size: 10, color: '#FFFFFF', bold: true } },
+              ],
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow('track phủ');
+    await expect(
+      service.saveProject(project.id, {
+        version: 1,
+        name: 'A',
+        timeline: {
+          tracks: [
+            { id: 'main', muted: false, clips: [] },
+            { id: 't', muted: false, clips: [textClip] },
+          ],
+        },
+      }),
+    ).rejects.toThrow('có nội dung');
+  });
+
   it('mở dự án không tồn tại thì báo 404', async () => {
     const { service } = setup();
 

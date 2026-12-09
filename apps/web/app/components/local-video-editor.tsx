@@ -9,25 +9,19 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from 'react';
+import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
 import { EditorDragOverlay } from './editor-drag-overlay';
 import { EditorTimeline } from './editor-timeline';
 import { MediaLibrary } from './media-library';
+import { PreviewSelection } from './preview-selection';
 import { ProjectMenu, ProjectSaveStatus } from './project-menu';
-import type { AssetResponse } from '@ag-go-video-editor/shared';
+import { PropertiesPanel, TextPanel, type ClipChanges } from './properties-panel';
+import { TimelineLayers } from './timeline-layers';
+import type { AssetResponse, ProjectCanvas } from '@ag-go-video-editor/shared';
 import { useFilmstripFrameManager } from '../hooks/use-filmstrip-frame-manager';
 import { useMediaUploads } from '../hooks/use-media-uploads';
 import { useProjectPersistence } from '../hooks/use-project-persistence';
 import { useThrottledValue } from '../hooks/use-throttled-value';
-import { useTimelineAudioLayers } from '../hooks/use-timeline-audio-layers';
 import { useVideoLoading } from '../hooks/use-video-loading';
 import {
   useLocalVideoPreview,
@@ -45,23 +39,34 @@ import {
   getMediaContentType,
   getMediaKind,
   isAbortError,
-  readLocalVideoDuration,
+  readLocalImageSize,
+  readLocalVideoMetadata,
   type LocalMediaItem,
 } from '../lib/local-media';
+import { defaultProjectCanvas, fitCanvasInto } from '../lib/canvas';
 import {
   clampTimelineTime,
   getTimelinePositionAtTime,
+  timelineComparisonEpsilon,
   type TimelineClip,
+  type TimelineClipTransform,
   type TimelineTrimEdge,
 } from '../lib/timeline';
 import {
+  getClipTransform,
+  getLayerTransformStyle,
+  getMediaLayerBox,
+  measureTextLayerBox,
+} from '../lib/timeline-layers';
+import {
   addTimelineClip,
+  createTextClip,
   createTimelineClip,
   deleteTimelineTrackClip,
   findTimelineClip,
   finishTimelineTrim,
-  flattenTimelineTracks,
   getAllTimelineClips,
+  getMainTrackPlaybackSegments,
   getTimelineCutTarget,
   getTimelineTracksDuration,
   moveTimelineClip,
@@ -69,6 +74,7 @@ import {
   splitTimelineTrackClip,
   toggleTimelineTrackMute,
   trimTimelineTrackClip,
+  updateTimelineClip,
   type TimelineCutSide,
   type TimelineDropTarget,
   type TimelineTrack,
@@ -97,6 +103,8 @@ type MediaItemChanges = Partial<
   Pick<
     LocalMediaItem,
     | 'duration'
+    | 'width'
+    | 'height'
     | 'thumbnailUrl'
     | 'status'
     | 'errorMessage'
@@ -121,6 +129,7 @@ type EditorAction =
     }
   | { type: 'move-timeline-clip'; clipId: string; target: TimelineDropTarget; newTrackId: string }
   | { type: 'select-timeline-clip'; clip: TimelineClip }
+  | { type: 'clear-timeline-selection' }
   | {
       type: 'trim-timeline-clip';
       clipId: string;
@@ -143,6 +152,7 @@ type EditorAction =
     }
   | { type: 'delete-timeline-clip'; clipId: string }
   | { type: 'toggle-track-mute'; trackId: string }
+  | { type: 'update-timeline-clip'; clipId: string; changes: ClipChanges; transient: boolean }
   | { type: 'begin-timeline-trim'; clipId: string }
   | { type: 'commit-timeline-trim' }
   | { type: 'cancel-timeline-trim' }
@@ -170,15 +180,55 @@ interface ManagedMediaResource {
   abortController: AbortController;
 }
 
+interface PreviewSelectionTarget {
+  clip: TimelineClip;
+  media: LocalMediaItem | null;
+}
+
 interface PreviewWorkspaceProps {
   activePlayerIndex: PreviewPlayerIndex;
+  canvas: ProjectCanvas;
   firstPlayerRef: RefObject<HTMLVideoElement | null>;
   isPlaying: boolean;
   isTimelineGap: boolean;
+  mainTransform: TimelineClipTransform | null;
   media: LocalMediaItem | null;
+  mediaItems: LocalMediaItem[];
   playbackError: string | null;
   secondPlayerRef: RefObject<HTMLVideoElement | null>;
+  selection: PreviewSelectionTarget | null;
   target: LocalVideoPreviewTarget | null;
+  timelineTime: number;
+  tracks: TimelineTrack[];
+  onTransformStart: () => void;
+  onTransformChange: (change: { x: number; y: number; scaleFactor: number }) => void;
+  onTransformEnd: () => void;
+  onTransformCancel: () => void;
+  onClearSelection: () => void;
+}
+
+// Chừa lề quanh khung để tay nắm của khung chọn không bị cắt ở mép vùng xem trước.
+const previewFrameMargin = 12;
+
+function useElementSize(element: HTMLElement | null): { width: number; height: number } {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    if (!element || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) {
+        setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      }
+    });
+
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+
+  return size;
 }
 
 const initialEditorState: EditorState = {
@@ -273,6 +323,11 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
             activeMediaId: action.clip.mediaId,
           }
         : state;
+    case 'clear-timeline-selection':
+      return {
+        ...state,
+        timelineHistory: setTimelineHistorySelection(state.timelineHistory, null),
+      };
     case 'trim-timeline-clip': {
       const present = state.timelineHistory.present;
       const location = findTimelineClip(present.tracks, action.clipId);
@@ -363,6 +418,24 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
           selectedClipId: selectedClip?.id ?? null,
         }),
         activeMediaId: selectedClip?.mediaId ?? state.activeMediaId,
+      };
+    }
+    case 'update-timeline-clip': {
+      const snapshot = {
+        ...state.timelineHistory.present,
+        tracks: updateTimelineClip(
+          state.timelineHistory.present.tracks,
+          action.clipId,
+          action.changes,
+        ),
+      };
+
+      // Đang kéo (khung chọn hoặc thanh trượt) thì cập nhật trong giao dịch, thả ra mới ghi lịch sử.
+      return {
+        ...state,
+        timelineHistory: action.transient
+          ? updateTimelineTrimTransaction(state.timelineHistory, snapshot)
+          : commitTimelineEdit(state.timelineHistory, snapshot),
       };
     }
     case 'toggle-track-mute':
@@ -470,10 +543,26 @@ function TopBar({ children }: { children: ReactNode }) {
   );
 }
 
-function ToolRail() {
+type LeftPanel = 'media' | 'text';
+
+function ToolRail({
+  activePanel,
+  onSelectPanel,
+}: {
+  activePanel: LeftPanel;
+  onSelectPanel: (panel: LeftPanel) => void;
+}) {
+  const itemClass = (panel: LeftPanel) =>
+    `tool-rail-item${activePanel === panel ? ' tool-rail-item-active' : ''}`;
+
   return (
     <nav className="tool-rail" aria-label="Công cụ chỉnh sửa">
-      <button className="tool-rail-item tool-rail-item-active" type="button" aria-current="page">
+      <button
+        className={itemClass('media')}
+        type="button"
+        aria-current={activePanel === 'media' ? 'page' : undefined}
+        onClick={() => onSelectPanel('media')}
+      >
         <span className="tool-rail-icon" aria-hidden="true">
           ▣
         </span>
@@ -485,7 +574,12 @@ function ToolRail() {
         </span>
         <span>Âm thanh</span>
       </button>
-      <button className="tool-rail-item" type="button" disabled>
+      <button
+        className={itemClass('text')}
+        type="button"
+        aria-current={activePanel === 'text' ? 'page' : undefined}
+        onClick={() => onSelectPanel('text')}
+      >
         <span className="tool-rail-icon tool-rail-text-icon" aria-hidden="true">
           T
         </span>
@@ -503,14 +597,53 @@ function ToolRail() {
 
 function PreviewWorkspace({
   activePlayerIndex,
+  canvas,
   firstPlayerRef,
   isPlaying,
   isTimelineGap,
+  mainTransform,
   media,
+  mediaItems,
   playbackError,
   secondPlayerRef,
+  selection,
   target,
+  timelineTime,
+  tracks,
+  onTransformStart,
+  onTransformChange,
+  onTransformEnd,
+  onTransformCancel,
+  onClearSelection,
 }: PreviewWorkspaceProps) {
+  const [stageElement, setStageElement] = useState<HTMLDivElement | null>(null);
+  const stageSize = useElementSize(stageElement);
+  const isTimelineMode = target?.mode === 'timeline' || isTimelineGap;
+  // Dòng thời gian xem trong khung đúng tỉ lệ dự án; thư viện thì dùng cả vùng xem trước.
+  const frame = isTimelineMode
+    ? fitCanvasInto(
+        canvas,
+        stageSize.width - previewFrameMargin * 2,
+        stageSize.height - previewFrameMargin * 2,
+      )
+    : stageSize;
+  const mainStyle =
+    isTimelineMode && mainTransform && frame.width > 0
+      ? { transform: getLayerTransformStyle(mainTransform, frame) }
+      : undefined;
+  const selectionTransform = selection ? getClipTransform(selection.clip) : null;
+  const selectionBox =
+    selection && selectionTransform && frame.width > 0 && !isPlaying
+      ? selection.clip.kind === 'text' && selection.clip.text
+        ? measureTextLayerBox(selection.clip.text, selectionTransform, frame)
+        : getMediaLayerBox(
+            selectionTransform,
+            frame,
+            selection.media?.width && selection.media.height
+              ? selection.media.width / selection.media.height
+              : null,
+          )
+      : null;
   const showLibraryControls = Boolean(media && !isPlaying && target?.mode === 'library');
   const isVideoMedia = media?.kind === 'video';
   const firstPlayerIsActive = isVideoMedia && activePlayerIndex === 0;
@@ -531,35 +664,72 @@ function PreviewWorkspace({
         <span className="preview-duration">{formatMediaDuration(media?.duration ?? null)}</span>
       </div>
 
-      <div className="preview-stage">
-        <video
-          ref={firstPlayerRef}
-          className={`local-video-player ${
-            firstPlayerIsActive ? 'local-video-player-active' : 'local-video-player-standby'
-          }`}
-          preload="auto"
-          controls={showLibraryControls && firstPlayerIsActive}
-          playsInline
-          aria-hidden={!firstPlayerIsActive}
+      <div ref={setStageElement} className="preview-stage">
+        {/* Bấm vào chỗ trống trong khung (khung chọn tự chặn sự kiện) thì bỏ chọn clip như CapCut. */}
+        <div
+          className={`preview-canvas${isTimelineMode ? ' preview-canvas-timeline' : ''}`}
+          style={{ width: frame.width, height: frame.height }}
+          onPointerDown={isTimelineMode ? onClearSelection : undefined}
         >
-          Trình duyệt của bạn không hỗ trợ phát video.
-        </video>
-        <video
-          ref={secondPlayerRef}
-          className={`local-video-player ${
-            secondPlayerIsActive ? 'local-video-player-active' : 'local-video-player-standby'
-          }`}
-          preload="auto"
-          controls={showLibraryControls && secondPlayerIsActive}
-          playsInline
-          aria-hidden={!secondPlayerIsActive}
-        >
-          Trình duyệt của bạn không hỗ trợ phát video.
-        </video>
-        {media?.kind === 'image' ? (
-          // eslint-disable-next-line @next/next/no-img-element -- ảnh từ blob/R2 qua redirect, next/image không tối ưu được.
-          <img className="local-image-preview" src={media.objectUrl} alt={media.name} />
-        ) : null}
+          {/* Nội dung bị cắt theo khung; khung chọn nằm ngoài để tay nắm ở góc vẫn bấm được khi lớp phủ kín khung. */}
+          <div className="preview-canvas-content">
+            <video
+              ref={firstPlayerRef}
+              style={mainStyle}
+              className={`local-video-player ${
+                firstPlayerIsActive ? 'local-video-player-active' : 'local-video-player-standby'
+              }`}
+              preload="auto"
+              controls={showLibraryControls && firstPlayerIsActive}
+              playsInline
+              aria-hidden={!firstPlayerIsActive}
+            >
+              Trình duyệt của bạn không hỗ trợ phát video.
+            </video>
+            <video
+              ref={secondPlayerRef}
+              style={mainStyle}
+              className={`local-video-player ${
+                secondPlayerIsActive ? 'local-video-player-active' : 'local-video-player-standby'
+              }`}
+              preload="auto"
+              controls={showLibraryControls && secondPlayerIsActive}
+              playsInline
+              aria-hidden={!secondPlayerIsActive}
+            >
+              Trình duyệt của bạn không hỗ trợ phát video.
+            </video>
+            {media?.kind === 'image' ? (
+              // eslint-disable-next-line @next/next/no-img-element -- ảnh từ blob/R2 qua redirect, next/image không tối ưu được.
+              <img
+                className="local-image-preview"
+                src={media.objectUrl}
+                alt={media.name}
+                style={mainStyle}
+              />
+            ) : null}
+            {isTimelineMode && frame.width > 0 ? (
+              <TimelineLayers
+                tracks={tracks}
+                mediaItems={mediaItems}
+                timelineTime={timelineTime}
+                isPlaying={isPlaying}
+                frame={frame}
+              />
+            ) : null}
+          </div>
+          {isTimelineMode && selectionBox && selectionTransform ? (
+            <PreviewSelection
+              box={selectionBox}
+              frame={frame}
+              transform={selectionTransform}
+              onTransformStart={onTransformStart}
+              onTransformChange={onTransformChange}
+              onTransformEnd={onTransformEnd}
+              onTransformCancel={onTransformCancel}
+            />
+          ) : null}
+        </div>
         {isVideoLoading ? (
           <div className="preview-loading" role="status">
             <span className="processing-spinner" aria-hidden="true" />
@@ -590,7 +760,7 @@ function PreviewWorkspace({
                     : 'Đang xem ảnh trong thư viện'
               : 'Không có phương tiện đang chọn')}
         </span>
-        <span>16:9</span>
+        <span>{`${canvas.width}×${canvas.height}`}</span>
       </div>
     </section>
   );
@@ -609,6 +779,11 @@ export function LocalVideoEditor() {
   const [previewControlMode, setPreviewControlMode] = useState<PreviewControlMode>('library');
   const [previewRequestVersion, setPreviewRequestVersion] = useState(0);
   const [timelineFitRequestVersion, setTimelineFitRequestVersion] = useState(0);
+  const [canvas, setCanvas] = useState<ProjectCanvas>(defaultProjectCanvas);
+  const [leftPanel, setLeftPanel] = useState<LeftPanel>('media');
+  const transformStartRef = useRef<{ transform: TimelineClipTransform; textSize: number } | null>(
+    null,
+  );
   const filmstripFrameManager = useFilmstripFrameManager();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const firstPreviewPlayerRef = useRef<HTMLVideoElement>(null);
@@ -666,6 +841,8 @@ export function LocalVideoEditor() {
         id: mediaId,
         changes: {
           assetId: asset.id,
+          width: asset.width,
+          height: asset.height,
           upload: { status: 'uploaded', progress: 100, errorMessage: null },
         },
       });
@@ -724,7 +901,7 @@ export function LocalVideoEditor() {
           }
 
           try {
-            const duration = await readLocalVideoDuration(
+            const { duration, width, height } = await readLocalVideoMetadata(
               resource.objectUrl,
               resource.abortController.signal,
             );
@@ -733,7 +910,7 @@ export function LocalVideoEditor() {
               continue;
             }
 
-            dispatch({ type: 'update-media', id: item.id, changes: { duration } });
+            dispatch({ type: 'update-media', id: item.id, changes: { duration, width, height } });
 
             const thumbnailBlob = await createLocalVideoThumbnail(
               resource.objectUrl,
@@ -947,6 +1124,8 @@ export function LocalVideoEditor() {
         file,
         objectUrl,
         duration: null,
+        width: null,
+        height: null,
         thumbnailUrl: kind === 'image' ? objectUrl : null,
         status: kind === 'image' ? 'ready' : 'processing',
         errorMessage: null,
@@ -958,6 +1137,12 @@ export function LocalVideoEditor() {
 
     dispatch({ type: 'add-media', items });
     processingQueueRef.current.push(...items.filter((item) => item.kind === 'video'));
+
+    for (const item of items.filter((mediaItem) => mediaItem.kind === 'image')) {
+      readLocalImageSize(item.objectUrl)
+        .then((size) => dispatch({ type: 'update-media', id: item.id, changes: size }))
+        .catch(() => undefined);
+    }
     processMediaQueue();
 
     for (const item of items) {
@@ -1081,6 +1266,86 @@ export function LocalVideoEditor() {
     showTimelineEdit();
   };
 
+  const handleClearSelection = () => {
+    dispatch({ type: 'clear-timeline-selection' });
+  };
+
+  const handleAddText = () => {
+    pauseTimelinePlayback();
+    const clip = createTextClip(safeTimelineTime);
+
+    dispatch({
+      type: 'add-timeline-clip',
+      clip,
+      target: { kind: 'new-track', start: clip.start },
+      newTrackId: crypto.randomUUID(),
+    });
+    showTimelineEdit();
+  };
+
+  const handleClipChange = (changes: ClipChanges, transient: boolean) => {
+    if (selectedClipId) {
+      dispatch({ type: 'update-timeline-clip', clipId: selectedClipId, changes, transient });
+    }
+  };
+
+  const handleClipEditStart = () => {
+    if (selectedTimelineClip) {
+      pauseTimelinePlayback();
+      dispatch({ type: 'begin-timeline-trim', clipId: selectedTimelineClip.id });
+    }
+  };
+
+  const handlePreviewTransformStart = () => {
+    if (!selectedTimelineClip) {
+      return;
+    }
+
+    transformStartRef.current = {
+      transform: getClipTransform(selectedTimelineClip),
+      textSize: selectedTimelineClip.text?.size ?? 0,
+    };
+    handleClipEditStart();
+  };
+
+  const handlePreviewTransformChange = (change: { x: number; y: number; scaleFactor: number }) => {
+    const start = transformStartRef.current;
+
+    if (!selectedTimelineClip || !start) {
+      return;
+    }
+
+    // Chữ đổi cỡ chữ (CapCut không thu phóng chữ bằng scale), media đổi scale.
+    const changes: ClipChanges =
+      selectedTimelineClip.kind === 'text' && selectedTimelineClip.text
+        ? {
+            transform: { ...start.transform, x: change.x, y: change.y },
+            text: {
+              ...selectedTimelineClip.text,
+              size: Math.min(200, Math.max(1, Math.round(start.textSize * change.scaleFactor))),
+            },
+          }
+        : {
+            transform: {
+              x: change.x,
+              y: change.y,
+              scale: Math.min(20, Math.max(0.05, start.transform.scale * change.scaleFactor)),
+            },
+          };
+
+    handleClipChange(changes, true);
+  };
+
+  const handlePreviewTransformEnd = () => {
+    transformStartRef.current = null;
+    dispatch({ type: 'commit-timeline-trim' });
+  };
+
+  const handlePreviewTransformCancel = () => {
+    transformStartRef.current = null;
+    dispatch({ type: 'cancel-timeline-trim' });
+  };
+
   const handleToggleTrackMute = (trackId: string) => {
     dispatch({ type: 'toggle-track-mute', trackId });
   };
@@ -1090,7 +1355,10 @@ export function LocalVideoEditor() {
     scheduleDndClickRelease();
   };
 
-  const playbackSegments = useMemo(() => flattenTimelineTracks(timelineTracks), [timelineTracks]);
+  const playbackSegments = useMemo(
+    () => getMainTrackPlaybackSegments(timelineTracks),
+    [timelineTracks],
+  );
   const hasTimelineClips = getAllTimelineClips(timelineTracks).length > 0;
   const timelineDuration = getTimelineTracksDuration(timelineTracks);
   const safeTimelineTime = clampTimelineTime(currentTimelineTime, timelineDuration);
@@ -1098,9 +1366,10 @@ export function LocalVideoEditor() {
     () => new Map(editorState.mediaItems.map((media) => [media.id, media.duration])),
     [editorState.mediaItems],
   );
-  const timelinePosition = useMemo(
-    () => getTimelinePositionAtTime(playbackSegments, safeTimelineTime, mediaDurations),
-    [playbackSegments, mediaDurations, safeTimelineTime],
+  const timelinePosition = getTimelinePositionAtTime(
+    playbackSegments,
+    safeTimelineTime,
+    mediaDurations,
   );
   const selectedTimelineClip = selectedClipId
     ? (findTimelineClip(timelineTracks, selectedClipId)?.clip ?? null)
@@ -1117,6 +1386,21 @@ export function LocalVideoEditor() {
     editorState.mediaItems.find((item) => item.id === timelinePosition?.clip.mediaId) ?? null;
   const previewMedia = previewControlMode === 'timeline' ? timelineMedia : libraryMedia;
   const isTimelineGap = previewControlMode === 'timeline' && timelinePosition?.clip.kind === 'gap';
+  const mainClip = timelinePosition?.clip.clipId
+    ? (findTimelineClip(timelineTracks, timelinePosition.clip.clipId)?.clip ?? null)
+    : null;
+  // Chỉ cho kéo trên khung xem trước khi clip đang chọn có mặt ở vị trí playhead.
+  const previewSelection =
+    selectedTimelineClip &&
+    selectedTimelineClip.start <= safeTimelineTime + timelineComparisonEpsilon &&
+    safeTimelineTime <
+      selectedTimelineClip.start + selectedTimelineClip.trimEnd - selectedTimelineClip.trimStart
+      ? {
+          clip: selectedTimelineClip,
+          media:
+            editorState.mediaItems.find((item) => item.id === selectedTimelineClip.mediaId) ?? null,
+        }
+      : null;
   const previewSourceTime = useThrottledValue(
     timelinePosition?.sourceTime ?? null,
     trimPreviewSeekIntervalMs,
@@ -1155,19 +1439,14 @@ export function LocalVideoEditor() {
   });
   const projectPersistence = useProjectPersistence({
     tracks: timelineTracks,
+    canvas,
     mediaItems: editorState.mediaItems,
-    onProjectLoaded: (tracks) => {
+    onProjectLoaded: (tracks, loadedCanvas) => {
       dispatch({ type: 'load-timeline', tracks });
+      setCanvas(loadedCanvas);
       setCurrentTimelineTime(0);
       setTimelineFitRequestVersion((version) => version + 1);
     },
-  });
-  useTimelineAudioLayers({
-    tracks: timelineTracks,
-    segments: playbackSegments,
-    mediaItems: editorState.mediaItems,
-    isPlaying,
-    timelineTime: safeTimelineTime,
   });
 
   const handleToggleTimelinePlayback = () => {
@@ -1330,7 +1609,7 @@ export function LocalVideoEditor() {
     setPreviewRequestVersion((version) => version + 1);
   };
 
-  const handleUndoTimeline = useCallback(() => {
+  const handleUndoTimeline = () => {
     const previousSnapshot = timelineHistory.past.at(-1);
 
     if (!previousSnapshot || timelineHistory.trimTransactionStart) {
@@ -1345,9 +1624,9 @@ export function LocalVideoEditor() {
     );
     setPreviewControlMode('timeline');
     setPreviewRequestVersion((version) => version + 1);
-  }, [pauseTimelinePlayback, timelineHistory]);
+  };
 
-  const handleRedoTimeline = useCallback(() => {
+  const handleRedoTimeline = () => {
     const nextSnapshot = timelineHistory.future[0];
 
     if (!nextSnapshot || timelineHistory.trimTransactionStart) {
@@ -1362,7 +1641,7 @@ export function LocalVideoEditor() {
     );
     setPreviewControlMode('timeline');
     setPreviewRequestVersion((version) => version + 1);
-  }, [pauseTimelinePlayback, timelineHistory]);
+  };
 
   const handleEditorKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || isEditableKeyboardTarget(event.target)) {
@@ -1456,28 +1735,55 @@ export function LocalVideoEditor() {
         onDragEnd={handleDragEnd}
       >
         <div className="editor-body">
-          <ToolRail />
-          <MediaLibrary
-            mediaItems={editorState.mediaItems}
-            activeMediaId={editorState.activeMediaId}
-            libraryMessage={libraryMessage}
-            fileInputRef={fileInputRef}
-            onImport={handleImport}
-            onSelect={handleLibrarySelect}
-            onRemove={(id) => void handleRemove(id)}
-            onPauseUpload={pauseUpload}
-            onResumeUpload={handleResumeUpload}
-          />
+          <ToolRail activePanel={leftPanel} onSelectPanel={setLeftPanel} />
+          {leftPanel === 'media' ? (
+            <MediaLibrary
+              mediaItems={editorState.mediaItems}
+              activeMediaId={editorState.activeMediaId}
+              libraryMessage={libraryMessage}
+              fileInputRef={fileInputRef}
+              onImport={handleImport}
+              onSelect={handleLibrarySelect}
+              onRemove={(id) => void handleRemove(id)}
+              onPauseUpload={pauseUpload}
+              onResumeUpload={handleResumeUpload}
+            />
+          ) : (
+            <TextPanel onAddText={handleAddText} />
+          )}
           <div className="editor-main-column">
             <PreviewWorkspace
               activePlayerIndex={activePlayerIndex}
+              canvas={canvas}
               firstPlayerRef={firstPreviewPlayerRef}
               isPlaying={isPlaying}
               isTimelineGap={isTimelineGap}
+              mainTransform={mainClip ? getClipTransform(mainClip) : null}
               media={previewMedia}
+              mediaItems={editorState.mediaItems}
               playbackError={playbackError}
               secondPlayerRef={secondPreviewPlayerRef}
+              selection={previewSelection}
               target={previewTarget}
+              timelineTime={safeTimelineTime}
+              tracks={timelineTracks}
+              onTransformStart={handlePreviewTransformStart}
+              onTransformChange={handlePreviewTransformChange}
+              onTransformEnd={handlePreviewTransformEnd}
+              onTransformCancel={handlePreviewTransformCancel}
+              onClearSelection={handleClearSelection}
+            />
+            <PropertiesPanel
+              canvas={canvas}
+              clip={selectedTimelineClip}
+              media={
+                editorState.mediaItems.find((item) => item.id === selectedTimelineClip?.mediaId) ??
+                null
+              }
+              onCanvasChange={setCanvas}
+              onClipChange={handleClipChange}
+              onClipEditStart={handleClipEditStart}
+              onClipEditEnd={() => dispatch({ type: 'commit-timeline-trim' })}
             />
             <EditorTimeline
               tracks={timelineTracks}
@@ -1504,6 +1810,7 @@ export function LocalVideoEditor() {
               onScrubEnd={handleTimelineScrubEnd}
               onScrubCancel={handleTimelineScrubCancel}
               onSelectClip={handleTimelineClipSelect}
+              onClearSelection={handleClearSelection}
               onSplitAtPlayhead={handleSplitAtPlayhead}
               onTrimCancel={handleTimelineTrimCancel}
               onTrimCommit={handleTimelineTrimCommit}

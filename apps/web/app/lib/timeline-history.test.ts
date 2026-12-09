@@ -215,6 +215,32 @@ describe('trim history transaction', () => {
   });
 });
 
+describe('vị trí, kích thước và chữ', () => {
+  it('đổi transform hoặc nội dung chữ được ghi lịch sử và hoàn tác được', () => {
+    const initial = createTimelineHistoryState(snapshot([clipA], clipA.id));
+    const moved = commitTimelineEdit(
+      initial,
+      snapshot([{ ...clipA, transform: { scale: 0.5, x: 0.2, y: 0 } }], clipA.id),
+    );
+    const textClip: TimelineClip = {
+      ...clipB,
+      kind: 'text',
+      mediaId: '',
+      text: { content: 'A', size: 10, color: '#FFFFFF', bold: true },
+    };
+    const withText = commitTimelineEdit(moved, snapshot([clipA, textClip], clipA.id));
+    const renamed = commitTimelineEdit(
+      withText,
+      snapshot([clipA, { ...textClip, text: { ...textClip.text!, content: 'B' } }], clipA.id),
+    );
+
+    expect(moved.past).toHaveLength(1);
+    expect(renamed.past).toHaveLength(3);
+    expect(mainClips(undoTimelineEdit(renamed))[1]?.text?.content).toBe('A');
+    expect(mainClips(undoTimelineEdit(moved))[0]?.transform).toBeUndefined();
+  });
+});
+
 describe('timeline history cleanup', () => {
   it('clears past and future when media is removed', () => {
     const first = commitTimelineEdit(createTimelineHistoryState(), snapshot([clipA], clipA.id));

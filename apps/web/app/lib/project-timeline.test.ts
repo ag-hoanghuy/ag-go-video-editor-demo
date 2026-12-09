@@ -3,6 +3,8 @@ import type { LocalMediaItem } from './local-media';
 import { fromProjectTimeline, getProjectSaveKey, toProjectTimeline } from './project-timeline';
 import { mainTimelineTrackId, type TimelineTrack } from './timeline-tracks';
 
+const canvas = { width: 1080, height: 1920 };
+
 function media(id: string, assetId: string | null): LocalMediaItem {
   return {
     id,
@@ -13,6 +15,8 @@ function media(id: string, assetId: string | null): LocalMediaItem {
     file: null,
     objectUrl: `blob:${id}`,
     duration: 10,
+    width: 1920,
+    height: 1080,
     thumbnailUrl: null,
     status: 'ready',
     errorMessage: null,
@@ -37,10 +41,11 @@ const tracks: TimelineTrack[] = [
 
 describe('toProjectTimeline', () => {
   it('đổi id tạm của tệp vừa nhập sang assetId trên máy chủ', () => {
-    const timeline = toProjectTimeline(tracks, [
-      media('local-1', 'asset-1'),
-      media('asset-2', 'asset-2'),
-    ]);
+    const timeline = toProjectTimeline(
+      tracks,
+      [media('local-1', 'asset-1'), media('asset-2', 'asset-2')],
+      canvas,
+    );
 
     expect(timeline?.tracks.map((track) => track.clips.map((clip) => clip.assetId))).toEqual([
       ['asset-1'],
@@ -50,20 +55,23 @@ describe('toProjectTimeline', () => {
   });
 
   it('tệp chưa tải lên xong (chưa có assetId) thì chưa lưu được', () => {
-    expect(toProjectTimeline(tracks, [media('local-1', null)])).toBeNull();
+    expect(toProjectTimeline(tracks, [media('local-1', null)], canvas)).toBeNull();
   });
 
   it('clip mở từ dự án mà thư viện chưa nạp kịp thì giữ nguyên assetId', () => {
     expect(
-      toProjectTimeline(tracks, [media('local-1', 'asset-1')])?.tracks[1]?.clips[0]?.assetId,
+      toProjectTimeline(tracks, [media('local-1', 'asset-1')], canvas)?.tracks[1]?.clips[0]
+        ?.assetId,
     ).toBe('asset-2');
   });
 });
 
 describe('fromProjectTimeline', () => {
   it('mở lại dự án: clip tham chiếu mục thư viện bằng assetId, giữ vị trí và điểm cắt', () => {
-    const timeline = toProjectTimeline(tracks, [media('local-1', 'asset-1')])!;
-    const reopened = fromProjectTimeline(timeline);
+    const timeline = toProjectTimeline(tracks, [media('local-1', 'asset-1')], canvas)!;
+    const { tracks: reopened, canvas: reopenedCanvas } = fromProjectTimeline(timeline);
+
+    expect(reopenedCanvas).toEqual(canvas);
 
     expect(reopened[0]?.clips[0]).toEqual({
       id: 'c1',
@@ -77,9 +85,46 @@ describe('fromProjectTimeline', () => {
   });
 
   it('dữ liệu thiếu track chính thì mở thành timeline trống thay vì hỏng', () => {
-    expect(fromProjectTimeline({ tracks: [] })).toEqual([
-      { id: mainTimelineTrackId, clips: [], muted: false },
-    ]);
+    expect(fromProjectTimeline({ tracks: [] })).toEqual({
+      tracks: [{ id: mainTimelineTrackId, clips: [], muted: false }],
+      canvas: { width: 1920, height: 1080 },
+    });
+  });
+});
+
+describe('chữ và vị trí', () => {
+  it('lưu clip chữ không cần assetId, giữ nội dung, kiểu chữ và vị trí; mở lại y nguyên', () => {
+    const withText: TimelineTrack[] = [
+      tracks[0]!,
+      {
+        id: 'text-track',
+        muted: false,
+        clips: [
+          {
+            id: 't1',
+            mediaId: '',
+            kind: 'text',
+            start: 1,
+            trimStart: 0,
+            trimEnd: 5,
+            transform: { scale: 1, x: 0.2, y: -0.5 },
+            text: { content: 'Xin chào', size: 12, color: '#FFCC00', bold: false },
+          },
+        ],
+      },
+    ];
+    const timeline = toProjectTimeline(withText, [media('local-1', 'asset-1')], canvas)!;
+
+    expect(timeline.tracks[1]?.clips[0]).toEqual({
+      id: 't1',
+      kind: 'text',
+      start: 1,
+      trimStart: 0,
+      trimEnd: 5,
+      transform: { scale: 1, x: 0.2, y: -0.5 },
+      text: { content: 'Xin chào', size: 12, color: '#FFCC00', bold: false },
+    });
+    expect(fromProjectTimeline(timeline).tracks[1]?.clips[0]).toEqual(withText[1]?.clips[0]);
   });
 });
 

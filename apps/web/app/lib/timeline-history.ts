@@ -1,4 +1,4 @@
-import type { TimelineClip } from './timeline';
+import type { TimelineClip, TimelineClipTransform, TimelineTextStyle } from './timeline';
 import { createTimelineTracks, type TimelineTrack } from './timeline-tracks';
 
 export interface TimelineHistorySnapshot {
@@ -25,6 +25,35 @@ function cloneTimelineSnapshot(snapshot: TimelineHistorySnapshot): TimelineHisto
   };
 }
 
+function transformsEqual(
+  left: TimelineClipTransform | undefined,
+  right: TimelineClipTransform | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.scale === right.scale &&
+      left.x === right.x &&
+      left.y === right.y)
+  );
+}
+
+function textStylesEqual(
+  left: TimelineTextStyle | undefined,
+  right: TimelineTextStyle | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.content === right.content &&
+      left.size === right.size &&
+      left.color === right.color &&
+      left.bold === right.bold)
+  );
+}
+
 function timelineClipsEqual(left: TimelineClip[], right: TimelineClip[]): boolean {
   return (
     left.length === right.length &&
@@ -38,7 +67,9 @@ function timelineClipsEqual(left: TimelineClip[], right: TimelineClip[]): boolea
         clip.kind === otherClip.kind &&
         clip.start === otherClip.start &&
         clip.trimStart === otherClip.trimStart &&
-        clip.trimEnd === otherClip.trimEnd
+        clip.trimEnd === otherClip.trimEnd &&
+        transformsEqual(clip.transform, otherClip.transform) &&
+        textStylesEqual(clip.text, otherClip.text)
       );
     })
   );

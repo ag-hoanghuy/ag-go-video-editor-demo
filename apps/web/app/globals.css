@@ -356,7 +356,121 @@ video:focus-visible {
   display: grid;
   min-width: 0;
   min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 280px;
   grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* Như CapCut: bảng thuộc tính nằm cạnh xem trước, timeline trải hết chiều ngang bên dưới. */
+.editor-main-column > .timeline-shell {
+  grid-column: 1 / -1;
+}
+
+.properties-panel {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 14px;
+  overflow-y: auto;
+  border-left: 1px solid #292b32;
+  background: #1b1c21;
+}
+
+.properties-title {
+  overflow: hidden;
+  color: #e9e9ec;
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.properties-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.properties-field > span {
+  color: #8f929b;
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.properties-field input:not([type='range'], [type='color']),
+.properties-field select,
+.properties-field textarea {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid #3b3e47;
+  border-radius: 7px;
+  background: #15161a;
+  color: #f4f4f5;
+  font-size: 0.76rem;
+}
+
+.properties-field textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.properties-field input[type='range'] {
+  width: 100%;
+  accent-color: #f2f3f4;
+}
+
+.properties-field input[type='color'] {
+  width: 100%;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid #3b3e47;
+  border-radius: 7px;
+  background: #15161a;
+  cursor: pointer;
+}
+
+.properties-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.properties-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #dadbe0;
+  font-size: 0.74rem;
+}
+
+.properties-hint {
+  margin: 0;
+  color: #747781;
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+
+.properties-reset {
+  padding: 8px;
+  border: 1px dashed #3b3e47;
+  border-radius: 7px;
+  background: transparent;
+  color: #d9e2e0;
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.properties-reset:not(:disabled):hover {
+  border-color: #62e6d3;
+  color: #7cf3df;
+}
+
+.properties-reset:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .tool-rail {
@@ -846,6 +960,79 @@ video:focus-visible {
   box-shadow: inset 0 0 80px rgb(0 0 0 / 40%);
 }
 
+/* Khung có tỉ lệ dự án khi xem theo dòng thời gian; mọi lớp đều định vị bên trong khung này. */
+.preview-canvas {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.preview-canvas-content {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.preview-canvas-timeline {
+  background: #000000;
+}
+
+.timeline-layers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.timeline-layer-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: center;
+}
+
+.timeline-layer-text {
+  position: absolute;
+  /* left: 50% làm vùng co giãn chỉ còn nửa khung; đặt rộng theo nội dung để chữ xuống dòng ở 90% như CapCut. */
+  width: max-content;
+  max-width: 90%;
+  transform: translate(-50%, -50%);
+  font-family: Inter, 'Segoe UI', Arial, sans-serif;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+  text-align: center;
+  white-space: pre-wrap;
+}
+
+.preview-selection {
+  position: absolute;
+  z-index: 60;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%);
+  cursor: move;
+  touch-action: none;
+}
+
+.preview-selection-handle {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #1b1c21;
+  border-radius: 3px;
+  background: #ffffff;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+/* Vùng bấm rộng hơn phần nhìn thấy để dễ trúng tay nắm. */
+.preview-selection-handle::before {
+  position: absolute;
+  inset: -7px;
+  content: '';
+}
+
 .local-video-player {
   position: absolute;
   inset: 0;
@@ -1318,6 +1505,12 @@ video:focus-visible {
   text-align: left;
 }
 
+/* Clip chữ có màu riêng như CapCut để phân biệt với video/ảnh. */
+.timeline-clip-text .timeline-clip-visual {
+  border-color: #8a6a2a;
+  background: #4a3a1a;
+}
+
 .timeline-clip-visual::after {
   position: absolute;
   z-index: 1;
@@ -1594,6 +1787,14 @@ video:focus-visible {
   background-size: cover;
 }
 
+.drag-overlay-thumbnail-text {
+  display: grid;
+  place-items: center;
+  background-color: #4a3a1a;
+  color: #f2d48a;
+  font-weight: 700;
+}
+
 .drag-overlay-copy {
   display: flex;
   min-width: 0;
@@ -1630,6 +1831,10 @@ video:focus-visible {
 
   .media-thumbnail {
     width: 92px;
+  }
+
+  .editor-main-column {
+    grid-template-columns: minmax(0, 1fr) 220px;
   }
 
   .timeline-toolbar-shell {

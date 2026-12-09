@@ -1,58 +1,86 @@
-import type { ProjectTimeline } from '@ag-go-video-editor/shared';
+import type {
+  ProjectCanvas,
+  ProjectTimeline,
+  ProjectTimelineClip,
+} from '@ag-go-video-editor/shared';
+import { defaultProjectCanvas } from './canvas';
 import type { LocalMediaItem } from './local-media';
+import type { TimelineClip } from './timeline';
 import { createTimelineTracks, mainTimelineTrackId, type TimelineTrack } from './timeline-tracks';
 
 // Media vừa nhập dùng id tạm trên máy; dự án phải lưu assetId trên máy chủ để mở lại được.
 export function toProjectTimeline(
   tracks: readonly TimelineTrack[],
   mediaItems: readonly LocalMediaItem[],
+  canvas: ProjectCanvas,
 ): ProjectTimeline | null {
   const assetIds = new Map(mediaItems.map((media) => [media.id, media.assetId]));
   let isWaitingForUpload = false;
 
+  const toProjectClip = (clip: TimelineClip): ProjectTimelineClip => {
+    const common = {
+      id: clip.id,
+      kind: clip.kind,
+      start: clip.start,
+      trimStart: clip.trimStart,
+      trimEnd: clip.trimEnd,
+      ...(clip.transform ? { transform: clip.transform } : {}),
+    };
+
+    if (clip.kind === 'text') {
+      return { ...common, ...(clip.text ? { text: clip.text } : {}) };
+    }
+
+    // Không có trong thư viện nghĩa là clip mở từ dự án đã lưu: mediaId chính là assetId.
+    const assetId = assetIds.has(clip.mediaId) ? assetIds.get(clip.mediaId) : clip.mediaId;
+
+    if (!assetId) {
+      isWaitingForUpload = true;
+    }
+
+    return { ...common, assetId: assetId ?? '' };
+  };
+
   const timeline: ProjectTimeline = {
+    canvas,
     tracks: tracks.map((track) => ({
       id: track.id,
       muted: track.muted,
-      clips: track.clips.map((clip) => {
-        // Không có trong thư viện nghĩa là clip mở từ dự án đã lưu: mediaId chính là assetId.
-        const assetId = assetIds.has(clip.mediaId) ? assetIds.get(clip.mediaId) : clip.mediaId;
-
-        if (!assetId) {
-          isWaitingForUpload = true;
-        }
-
-        return {
-          id: clip.id,
-          assetId: assetId ?? '',
-          kind: clip.kind,
-          start: clip.start,
-          trimStart: clip.trimStart,
-          trimEnd: clip.trimEnd,
-        };
-      }),
+      clips: track.clips.map(toProjectClip),
     })),
   };
 
   return isWaitingForUpload ? null : timeline;
 }
 
+function fromProjectClip(clip: ProjectTimelineClip): TimelineClip {
+  return {
+    id: clip.id,
+    mediaId: clip.assetId ?? '',
+    kind: clip.kind,
+    start: clip.start,
+    trimStart: clip.trimStart,
+    trimEnd: clip.trimEnd,
+    ...(clip.transform ? { transform: clip.transform } : {}),
+    ...(clip.text ? { text: clip.text } : {}),
+  };
+}
+
 // Media từ máy chủ có id trùng assetId nên clip mở lại tham chiếu thẳng tới mục trong thư viện.
-export function fromProjectTimeline(timeline: ProjectTimeline): TimelineTrack[] {
+export function fromProjectTimeline(timeline: ProjectTimeline): {
+  tracks: TimelineTrack[];
+  canvas: ProjectCanvas;
+} {
   const tracks = timeline.tracks.map((track) => ({
     id: track.id,
     muted: track.muted,
-    clips: track.clips.map((clip) => ({
-      id: clip.id,
-      mediaId: clip.assetId,
-      kind: clip.kind,
-      start: clip.start,
-      trimStart: clip.trimStart,
-      trimEnd: clip.trimEnd,
-    })),
+    clips: track.clips.map(fromProjectClip),
   }));
 
-  return tracks[0]?.id === mainTimelineTrackId ? tracks : createTimelineTracks();
+  return {
+    tracks: tracks[0]?.id === mainTimelineTrackId ? tracks : createTimelineTracks(),
+    canvas: timeline.canvas ?? defaultProjectCanvas,
+  };
 }
 
 export function getProjectSaveKey(name: string, timeline: ProjectTimeline): string {

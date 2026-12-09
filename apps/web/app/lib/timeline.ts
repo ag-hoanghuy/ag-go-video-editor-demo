@@ -1,4 +1,18 @@
-export type TimelineClipKind = 'video' | 'image';
+export type TimelineClipKind = 'video' | 'image' | 'text';
+
+// Quy ước giống CapCut: x, y chuẩn hóa -1..1 quanh tâm khung (y dương là lên trên), scale 1 = vừa khung.
+export interface TimelineClipTransform {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+export interface TimelineTextStyle {
+  content: string;
+  size: number;
+  color: string;
+  bold: boolean;
+}
 
 // Dải nguồn dùng chung cho clip trên track và cho đoạn phát đã làm phẳng.
 export interface TimelineSourceRange {
@@ -9,11 +23,16 @@ export interface TimelineSourceRange {
 }
 
 export interface TimelineClip extends TimelineSourceRange {
+  // Clip chữ không gắn media nên để chuỗi rỗng.
   mediaId: string;
   kind: TimelineClipKind;
   // Vị trí bắt đầu trên timeline (giây); track chính luôn xếp liền nhau từ 0.
   start: number;
+  transform?: TimelineClipTransform;
+  text?: TimelineTextStyle;
 }
+
+export const identityClipTransform: TimelineClipTransform = { scale: 1, x: 0, y: 0 };
 
 export interface TimelinePosition<T extends TimelineSourceRange = TimelineSourceRange> {
   clip: T;

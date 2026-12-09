@@ -1,0 +1,196 @@
+import type { ProjectCanvas } from '@ag-go-video-editor/shared';
+import {
+  getTimelineClipDuration,
+  identityClipTransform,
+  timelineComparisonEpsilon,
+  type TimelineClip,
+  type TimelineClipTransform,
+} from './timeline';
+import { getTimelineClipEnd, type TimelineTrack } from './timeline-tracks';
+
+export interface TimelineLayer {
+  clip: TimelineClip;
+  trackIndex: number;
+  muted: boolean;
+}
+
+export interface TimelineVideoSpan {
+  id: string;
+  mediaId: string;
+  start: number;
+  end: number;
+  sourceStart: number;
+  muted: boolean;
+}
+
+export interface LayerBox {
+  centerX: number;
+  centerY: number;
+  width: number;
+  height: number;
+}
+
+// Giữ mượt: quá số này thì chỉ hiện các lớp video phủ cao nhất.
+export const maximumOverlayVideoLayers = 4;
+// Cỡ chữ CapCut quy đổi sang pixel theo chiều cao khung (hiệu chỉnh theo ảnh chụp CapCut).
+export const textSizeToCanvasHeightRatio = 1 / 108;
+
+export const textLayerFontFamily = 'Inter, "Segoe UI", Arial, sans-serif';
+export const textLayerLineHeight = 1.2;
+
+const preloadLookaheadSeconds = 1.5;
+
+function isClipActiveAt(clip: TimelineClip, time: number): boolean {
+  return clip.start <= time + timelineComparisonEpsilon && time < getTimelineClipEnd(clip);
+}
+
+// Lớp đang hiện trên các track phủ (bỏ track chính), xếp từ dưới lên trên.
+export function getOverlayLayersAt(
+  tracks: readonly TimelineTrack[],
+  time: number,
+): TimelineLayer[] {
+  const layers = tracks.flatMap((track, trackIndex) =>
+    trackIndex === 0
+      ? []
+      : track.clips
+          .filter((clip) => isClipActiveAt(clip, time))
+          .map((clip) => ({ clip, trackIndex, muted: track.muted })),
+  );
+  const videoLayers = layers.filter((layer) => layer.clip.kind === 'video');
+  const hiddenVideos = new Set(
+    videoLayers
+      .slice(0, Math.max(0, videoLayers.length - maximumOverlayVideoLayers))
+      .map((layer) => layer.clip.id),
+  );
+
+  return layers.filter((layer) => !hiddenVideos.has(layer.clip.id));
+}
+
+// Video phủ đang hiện hoặc sắp hiện (nạp trước) cần thẻ video được đồng bộ theo timeline.
+export function getOverlayVideoSpans(
+  tracks: readonly TimelineTrack[],
+  time: number,
+): TimelineVideoSpan[] {
+  const visibleIds = new Set(getOverlayLayersAt(tracks, time).map((layer) => layer.clip.id));
+
+  return tracks.flatMap((track, trackIndex) =>
+    trackIndex === 0
+      ? []
+      : track.clips
+          .filter(
+            (clip) =>
+              clip.kind === 'video' &&
+              (visibleIds.has(clip.id) ||
+                (clip.start > time && clip.start - time <= preloadLookaheadSeconds)),
+          )
+          .map((clip) => ({
+            id: clip.id,
+            mediaId: clip.mediaId,
+            start: clip.start,
+            end: clip.start + getTimelineClipDuration(clip),
+            sourceStart: clip.trimStart,
+            muted: track.muted,
+          })),
+  );
+}
+
+export function getClipTransform(clip: TimelineClip): TimelineClipTransform {
+  return clip.transform ?? identityClipTransform;
+}
+
+// Media ở scale 1 vừa khít trong khung (như object-fit: contain), rồi thu phóng và dời quanh tâm.
+export function getMediaLayerBox(
+  transform: TimelineClipTransform,
+  frame: { width: number; height: number },
+  mediaAspectRatio: number | null,
+): LayerBox {
+  const frameAspectRatio = frame.width / frame.height;
+  const aspectRatio =
+    mediaAspectRatio && mediaAspectRatio > 0 ? mediaAspectRatio : frameAspectRatio;
+  const fitWidth = aspectRatio >= frameAspectRatio ? frame.width : frame.height * aspectRatio;
+  const fitHeight = aspectRatio >= frameAspectRatio ? frame.width / aspectRatio : frame.height;
+
+  return {
+    centerX: frame.width / 2 + (transform.x * frame.width) / 2,
+    centerY: frame.height / 2 - (transform.y * frame.height) / 2,
+    width: fitWidth * transform.scale,
+    height: fitHeight * transform.scale,
+  };
+}
+
+// CSS cho thẻ phủ kín khung: dời theo x, y rồi thu phóng quanh tâm.
+export function getLayerTransformStyle(
+  transform: TimelineClipTransform,
+  frame: { width: number; height: number },
+): string {
+  const offsetX = (transform.x * frame.width) / 2;
+  const offsetY = (-transform.y * frame.height) / 2;
+  return `translate(${offsetX}px, ${offsetY}px) scale(${transform.scale})`;
+}
+
+export function getTextFontSize(size: number, frameHeight: number): number {
+  return size * frameHeight * textSizeToCanvasHeightRatio;
+}
+
+export function toCanvasPixels(
+  transform: TimelineClipTransform,
+  canvas: ProjectCanvas,
+): { x: number; y: number } {
+  return {
+    x: Math.round((transform.x * canvas.width) / 2),
+    y: Math.round((transform.y * canvas.height) / 2),
+  };
+}
+
+export function fromCanvasPixels(
+  pixels: { x: number; y: number },
+  canvas: ProjectCanvas,
+): { x: number; y: number } {
+  return { x: (pixels.x * 2) / canvas.width, y: (pixels.y * 2) / canvas.height };
+}
+
+let measureContext: CanvasRenderingContext2D | null = null;
+
+// Ước lượng khung chữ bằng canvas (cùng font, ngắt dòng ở 90% bề rộng khung như CapCut).
+export function measureTextLayerBox(
+  text: { content: string; size: number; bold: boolean },
+  transform: TimelineClipTransform,
+  frame: { width: number; height: number },
+): LayerBox {
+  const fontSize = getTextFontSize(text.size, frame.height);
+  const maxWidth = frame.width * 0.9;
+  measureContext ??=
+    typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  let lineCount = 0;
+  let width = 0;
+
+  if (measureContext) {
+    measureContext.font = `${text.bold ? 700 : 400} ${fontSize}px ${textLayerFontFamily}`;
+
+    for (const paragraph of text.content.split('\n')) {
+      let line = '';
+
+      for (const word of paragraph.split(' ')) {
+        const candidate = line ? `${line} ${word}` : word;
+
+        if (line && measureContext.measureText(candidate).width > maxWidth) {
+          width = Math.max(width, measureContext.measureText(line).width);
+          lineCount += 1;
+          line = word;
+        } else {
+          line = candidate;
+        }
+      }
+
+      width = Math.max(width, measureContext.measureText(line).width);
+      lineCount += 1;
+    }
+  }
+
+  return {
+    centerX: frame.width / 2 + (transform.x * frame.width) / 2,
+    centerY: frame.height / 2 - (transform.y * frame.height) / 2,
+    width: Math.min(maxWidth, width) + fontSize * 0.4,
+    height: Math.max(1, lineCount) * fontSize * textLayerLineHeight + fontSize * 0.2,
+  };
+}

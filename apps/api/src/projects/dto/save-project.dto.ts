@@ -1,5 +1,8 @@
 import type {
+  ProjectCanvas,
   ProjectClipKind,
+  ProjectClipTransform,
+  ProjectTextStyle,
   ProjectTimeline,
   ProjectTimelineClip,
   ProjectTimelineTrack,
@@ -14,16 +17,67 @@ import {
   IsIn,
   IsInt,
   IsNumber,
+  IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
-const projectClipKinds: ProjectClipKind[] = ['video', 'image'];
+const projectClipKinds: ProjectClipKind[] = ['video', 'image', 'text'];
+const finiteNumber = { allowInfinity: false, allowNaN: false };
+
+export class ProjectClipTransformDto implements ProjectClipTransform {
+  @IsNumber(finiteNumber, { message: 'scale phải là số.' })
+  @Min(0.01, { message: 'scale quá nhỏ.' })
+  @Max(20, { message: 'scale quá lớn.' })
+  scale!: number;
+
+  @IsNumber(finiteNumber, { message: 'x phải là số.' })
+  @Min(-10, { message: 'x nằm ngoài phạm vi cho phép.' })
+  @Max(10, { message: 'x nằm ngoài phạm vi cho phép.' })
+  x!: number;
+
+  @IsNumber(finiteNumber, { message: 'y phải là số.' })
+  @Min(-10, { message: 'y nằm ngoài phạm vi cho phép.' })
+  @Max(10, { message: 'y nằm ngoài phạm vi cho phép.' })
+  y!: number;
+}
+
+export class ProjectTextStyleDto implements ProjectTextStyle {
+  @IsString({ message: 'Nội dung chữ phải là chuỗi.' })
+  @MaxLength(500, { message: 'Nội dung chữ không được vượt quá 500 ký tự.' })
+  content!: string;
+
+  @IsNumber(finiteNumber, { message: 'Cỡ chữ phải là số.' })
+  @Min(1, { message: 'Cỡ chữ tối thiểu là 1.' })
+  @Max(200, { message: 'Cỡ chữ tối đa là 200.' })
+  size!: number;
+
+  @Matches(/^#[0-9a-f]{6}$/i, { message: 'Màu chữ phải có dạng #RRGGBB.' })
+  color!: string;
+
+  @IsBoolean({ message: 'bold phải là true hoặc false.' })
+  bold!: boolean;
+}
+
+export class ProjectCanvasDto implements ProjectCanvas {
+  @IsInt({ message: 'Chiều rộng khung phải là số nguyên.' })
+  @Min(16, { message: 'Chiều rộng khung quá nhỏ.' })
+  @Max(7680, { message: 'Chiều rộng khung quá lớn.' })
+  width!: number;
+
+  @IsInt({ message: 'Chiều cao khung phải là số nguyên.' })
+  @Min(16, { message: 'Chiều cao khung quá nhỏ.' })
+  @Max(7680, { message: 'Chiều cao khung quá lớn.' })
+  height!: number;
+}
+
 // Giới hạn chống payload quá lớn; dư sức cho dự án dựng video thông thường.
 const maximumTracks = 50;
 const maximumClipsPerTrack = 1000;
@@ -35,11 +89,13 @@ export class ProjectTimelineClipDto implements ProjectTimelineClip {
   @MaxLength(64, { message: 'id của clip không được vượt quá 64 ký tự.' })
   id!: string;
 
-  @IsUUID('4', { message: 'assetId của clip phải là UUID v4 hợp lệ.' })
-  assetId!: string;
-
-  @IsIn(projectClipKinds, { message: 'kind của clip phải là video hoặc image.' })
+  @IsIn(projectClipKinds, { message: 'kind của clip phải là video, image hoặc text.' })
   kind!: ProjectClipKind;
+
+  // Clip chữ không gắn tệp trong thư viện.
+  @ValidateIf((clip: ProjectTimelineClipDto) => clip.kind !== 'text')
+  @IsUUID('4', { message: 'assetId của clip phải là UUID v4 hợp lệ.' })
+  assetId?: string;
 
   @IsNumber({ allowInfinity: false, allowNaN: false }, { message: 'start phải là số.' })
   @Min(0, { message: 'start không được âm.' })
@@ -53,6 +109,16 @@ export class ProjectTimelineClipDto implements ProjectTimelineClip {
   @IsNumber({ allowInfinity: false, allowNaN: false }, { message: 'trimEnd phải là số.' })
   @Max(maximumTimelineSeconds, { message: 'trimEnd vượt quá thời lượng cho phép.' })
   trimEnd!: number;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProjectClipTransformDto)
+  transform?: ProjectClipTransformDto;
+
+  @ValidateIf((clip: ProjectTimelineClipDto) => clip.kind === 'text' || clip.text !== undefined)
+  @ValidateNested()
+  @Type(() => ProjectTextStyleDto)
+  text?: ProjectTextStyleDto;
 }
 
 export class ProjectTimelineTrackDto implements ProjectTimelineTrack {
@@ -72,6 +138,11 @@ export class ProjectTimelineTrackDto implements ProjectTimelineTrack {
 }
 
 export class ProjectTimelineDto implements ProjectTimeline {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProjectCanvasDto)
+  canvas?: ProjectCanvasDto;
+
   @IsArray({ message: 'tracks phải là mảng.' })
   @ArrayMinSize(1, { message: 'Dự án phải có track chính.' })
   @ArrayMaxSize(maximumTracks, { message: 'Dự án có quá nhiều track.' })

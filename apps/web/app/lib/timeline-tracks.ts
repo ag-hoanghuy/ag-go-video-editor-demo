@@ -5,6 +5,7 @@ import {
   trimTimelineClip,
   type TimelineClip,
   type TimelineClipKind,
+  type TimelineTextStyle,
   type TimelineTrimEdge,
 } from './timeline';
 
@@ -81,6 +82,36 @@ export function createTimelineClip(
   };
 }
 
+export const defaultTextStyle: TimelineTextStyle = {
+  content: 'Nhập chữ',
+  size: 10,
+  color: '#FFFFFF',
+  bold: true,
+};
+
+export function createTextClip(start: number): TimelineClip {
+  return {
+    id: crypto.randomUUID(),
+    mediaId: '',
+    kind: 'text',
+    start: Math.max(0, start),
+    trimStart: 0,
+    trimEnd: defaultImageClipDuration,
+    text: { ...defaultTextStyle },
+  };
+}
+
+export function updateTimelineClip(
+  tracks: readonly TimelineTrack[],
+  clipId: string,
+  changes: Pick<Partial<TimelineClip>, 'transform' | 'text'>,
+): TimelineTrack[] {
+  return tracks.map((track) => ({
+    ...track,
+    clips: track.clips.map((clip) => (clip.id === clipId ? { ...clip, ...changes } : clip)),
+  }));
+}
+
 export function getTimelineClipEnd(clip: TimelineClip): number {
   return clip.start + getTimelineClipDuration(clip);
 }
@@ -100,7 +131,7 @@ export function getTimelineClipMediaDuration(
   clip: TimelineClip,
   mediaDuration: number | null,
 ): number {
-  return clip.kind === 'image' ? maximumImageClipDuration : (mediaDuration ?? clip.trimEnd);
+  return clip.kind === 'video' ? (mediaDuration ?? clip.trimEnd) : maximumImageClipDuration;
 }
 
 export function findTimelineClip(
@@ -179,6 +210,11 @@ export function addTimelineClip(
 
   if (!mainTrack) {
     return [...tracks];
+  }
+
+  // Chữ là lớp phủ: không xếp vào track chính (sẽ đẩy video), thả vào đó thì tạo track mới.
+  if (target.kind === 'main' && clip.kind === 'text') {
+    return addTimelineClip(tracks, clip, { kind: 'new-track', start: clip.start }, newTrackId);
   }
 
   if (target.kind === 'main') {
@@ -453,73 +489,40 @@ export function getTimelineMoveSnapTargets(
   return [playheadTime, 0, ...edges];
 }
 
-export function flattenTimelineTracks(tracks: readonly TimelineTrack[]): TimelinePlaybackSegment[] {
+// Bộ phát chính chỉ phát track chính (kèm khoảng trống tới hết timeline); lớp phủ và chữ hiển thị riêng.
+export function getMainTrackPlaybackSegments(
+  tracks: readonly TimelineTrack[],
+): TimelinePlaybackSegment[] {
+  const mainTrack = tracks[0];
   const duration = getTimelineTracksDuration(tracks);
-  const boundaries = [
-    ...new Set([
-      0,
-      duration,
-      ...getAllTimelineClips(tracks).flatMap((clip) => [clip.start, getTimelineClipEnd(clip)]),
-    ]),
-  ]
-    .filter((time) => time >= 0 && time <= duration)
-    .sort((left, right) => left - right);
-  const segments: TimelinePlaybackSegment[] = [];
+  const segments: TimelinePlaybackSegment[] = (mainTrack?.clips ?? []).map((clip) => ({
+    id: `${clip.id}@${clip.start}`,
+    kind: clip.kind === 'image' ? 'image' : 'video',
+    mediaId: clip.mediaId,
+    clipId: clip.id,
+    trackId: mainTrack?.id ?? null,
+    start: clip.start,
+    trimStart: clip.trimStart,
+    trimEnd: clip.trimEnd,
+    muted: mainTrack?.muted ?? false,
+  }));
+  const mainEnd = segments.reduce(
+    (end, segment) => Math.max(end, segment.start + segment.trimEnd - segment.trimStart),
+    0,
+  );
 
-  for (let index = 0; index < boundaries.length - 1; index += 1) {
-    const start = boundaries[index] ?? 0;
-    const end = boundaries[index + 1] ?? start;
-
-    if (end - start <= overlapEpsilon) {
-      continue;
-    }
-
-    let visibleClip: TimelineClip | null = null;
-    let visibleTrack: TimelineTrack | null = null;
-
-    for (let trackIndex = tracks.length - 1; trackIndex >= 0 && !visibleClip; trackIndex -= 1) {
-      const track = tracks[trackIndex];
-      visibleClip = findClipAtTime(track, start);
-      visibleTrack = visibleClip ? (track ?? null) : null;
-    }
-
-    const previous = segments.at(-1);
-
-    if (previous && visibleClip && previous.clipId === visibleClip.id) {
-      previous.trimEnd += end - start;
-      continue;
-    }
-
-    if (previous && !visibleClip && previous.kind === 'gap') {
-      previous.trimEnd += end - start;
-      continue;
-    }
-
-    segments.push(
-      visibleClip && visibleTrack
-        ? {
-            id: `${visibleClip.id}@${start}`,
-            kind: visibleClip.kind,
-            mediaId: visibleClip.mediaId,
-            clipId: visibleClip.id,
-            trackId: visibleTrack.id,
-            start,
-            trimStart: visibleClip.trimStart + (start - visibleClip.start),
-            trimEnd: visibleClip.trimStart + (end - visibleClip.start),
-            muted: visibleTrack.muted,
-          }
-        : {
-            id: `gap@${start}`,
-            kind: 'gap',
-            mediaId: null,
-            clipId: null,
-            trackId: null,
-            start,
-            trimStart: 0,
-            trimEnd: end - start,
-            muted: true,
-          },
-    );
+  if (duration - mainEnd > overlapEpsilon) {
+    segments.push({
+      id: `gap@${mainEnd}`,
+      kind: 'gap',
+      mediaId: null,
+      clipId: null,
+      trackId: null,
+      start: mainEnd,
+      trimStart: 0,
+      trimEnd: duration - mainEnd,
+      muted: true,
+    });
   }
 
   return segments;

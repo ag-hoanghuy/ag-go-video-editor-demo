@@ -149,6 +149,12 @@ export class ProjectsService {
 
         clipIds.add(clip.id);
 
+        if (clip.kind === 'text' && (track === timeline.tracks[0] || !clip.text || clip.assetId)) {
+          throw new BadRequestException(
+            'Clip chữ phải nằm trên track phủ, có nội dung và không gắn tệp.',
+          );
+        }
+
         if (clip.trimEnd - clip.trimStart < minimumClipDuration) {
           throw new BadRequestException('Có clip ngắn hơn 0,1 giây hoặc điểm cắt không hợp lệ.');
         }
@@ -157,8 +163,10 @@ export class ProjectsService {
   }
 
   private async validateTimelineAssets(timeline: ProjectTimeline): Promise<void> {
-    const clips = timeline.tracks.flatMap((track) => track.clips);
-    const assetIds = [...new Set(clips.map((clip) => clip.assetId))];
+    const clips = timeline.tracks
+      .flatMap((track) => track.clips)
+      .filter((clip) => clip.kind !== 'text');
+    const assetIds = [...new Set(clips.map((clip) => clip.assetId ?? ''))];
 
     if (assetIds.length === 0) {
       return;
@@ -168,7 +176,7 @@ export class ProjectsService {
     const assetKinds = new Map(assets.map((asset) => [asset.id, asset.kind]));
 
     for (const clip of clips) {
-      const kind = assetKinds.get(clip.assetId);
+      const kind = assetKinds.get(clip.assetId ?? '');
 
       if (!kind) {
         throw new BadRequestException(

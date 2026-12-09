@@ -15,7 +15,8 @@ import { getTimelineClipMediaDuration } from '../lib/timeline-tracks';
 
 interface TimelineTrackClipProps {
   clip: TimelineClip;
-  media: LocalMediaItem;
+  // null với clip chữ: không có tệp, không có dải khung hình.
+  media: LocalMediaItem | null;
   filmstripManager: FilmstripFrameManager;
   isSelected: boolean;
   pixelsPerSecond: number;
@@ -54,12 +55,13 @@ export function TimelineTrackClip({
   });
   const clipWidth = getTimelineClipWidth(clip, pixelsPerSecond);
   const durationLabel = formatMediaDuration(getTimelineClipDuration(clip));
+  const name = media?.name ?? clip.text?.content ?? '';
   // Clip giữ nguyên chỗ (mờ đi) khi kéo; vị trí thả mới được vẽ bằng khung xem trước trên track đích.
   const style: CSSProperties = { left: clip.start * pixelsPerSecond, width: clipWidth };
   const trimHandleProps = {
     clip,
     clipStart: clip.start,
-    mediaDuration: getTimelineClipMediaDuration(clip, media.duration),
+    mediaDuration: getTimelineClipMediaDuration(clip, media?.duration ?? null),
     pixelsPerSecond,
     getSnapTargets,
     onTrimCancel,
@@ -71,23 +73,25 @@ export function TimelineTrackClip({
   return (
     <div
       ref={setNodeRef}
-      className={`timeline-clip${isSelected ? ' timeline-clip-selected-container' : ''}${isDragging ? ' timeline-clip-dragging' : ''}`}
+      className={`timeline-clip${media ? '' : ' timeline-clip-text'}${isSelected ? ' timeline-clip-selected-container' : ''}${isDragging ? ' timeline-clip-dragging' : ''}`}
       style={style}
-      aria-label={`${media.name}, ${durationLabel}`}
+      aria-label={`${name}, ${durationLabel}`}
       onClick={() => onSelect(clip)}
       {...attributes}
       {...listeners}
     >
       <div className={`timeline-clip-visual${isSelected ? ' timeline-clip-selected' : ''}`}>
-        <TimelineFilmstrip
-          clip={clip}
-          clipWidth={clipWidth}
-          media={media}
-          manager={filmstripManager}
-          scrollRoot={scrollRoot}
-        />
+        {media ? (
+          <TimelineFilmstrip
+            clip={clip}
+            clipWidth={clipWidth}
+            media={media}
+            manager={filmstripManager}
+            scrollRoot={scrollRoot}
+          />
+        ) : null}
         <div className="timeline-clip-copy">
-          <strong>{media.name}</strong>
+          <strong>{name}</strong>
           <span>{durationLabel}</span>
         </div>
       </div>

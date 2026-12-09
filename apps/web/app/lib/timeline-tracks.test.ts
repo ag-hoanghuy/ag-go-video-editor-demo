@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { TimelineClip } from './timeline';
 import {
   addTimelineClip,
+  createTextClip,
   areTimelineSegmentsEquivalent,
   createTimelineClip,
   createTimelineTracks,
   deleteTimelineTrackClip,
   finishTimelineTrim,
-  flattenTimelineTracks,
+  getMainTrackPlaybackSegments,
   getTimelineCutTarget,
   getTimelineTracksDuration,
   getTimelineTrimSnapTargets,
@@ -17,6 +18,7 @@ import {
   splitTimelineTrackClip,
   toggleTimelineTrackMute,
   trimTimelineTrackClip,
+  updateTimelineClip,
   type TimelineTrack,
 } from './timeline-tracks';
 
@@ -230,9 +232,9 @@ describe('tách và xóa', () => {
   });
 });
 
-describe('làm phẳng track để phát', () => {
-  it('mỗi khoảng thời gian hiện clip của track cao nhất, clip bị che được chia đoạn', () => {
-    const segments = flattenTimelineTracks(sampleTracks());
+describe('đoạn phát của track chính', () => {
+  it('bộ phát chính chỉ phát track chính; lớp phủ hiển thị riêng', () => {
+    const segments = getMainTrackPlaybackSegments(sampleTracks());
 
     expect(
       segments.map((segment) => [
@@ -242,37 +244,68 @@ describe('làm phẳng track để phát', () => {
         segment.trimEnd,
       ]),
     ).toEqual([
-      ['a', 0, 0, 2],
-      ['c', 2, 0, 2],
-      ['a', 4, 4, 5],
-      ['b', 5, 2, 5],
-      ['d', 8, 10, 12],
-      ['b', 10, 7, 9],
+      ['a', 0, 0, 5],
+      ['b', 5, 2, 9],
     ]);
   });
 
-  it('chỗ không có clip nào là khoảng trống', () => {
+  it('sau khi track chính hết mà lớp phủ còn thì là khoảng trống', () => {
     const tracks = addTimelineClip(
       createTimelineTracks(),
       clip('x', 0, 0, 2),
       { kind: 'new-track', start: 3 },
       'top',
     );
-    const segments = flattenTimelineTracks(tracks);
 
     expect(
-      segments.map((segment) => [segment.kind, segment.start, segment.trimEnd - segment.trimStart]),
-    ).toEqual([
-      ['gap', 0, 3],
-      ['video', 3, 2],
-    ]);
+      getMainTrackPlaybackSegments(tracks).map((segment) => [
+        segment.kind,
+        segment.start,
+        segment.trimEnd - segment.trimStart,
+      ]),
+    ).toEqual([['gap', 0, 5]]);
   });
 
-  it('tắt tiếng track không làm đổi cấu trúc phát', () => {
-    const before = flattenTimelineTracks(sampleTracks());
-    const after = flattenTimelineTracks(toggleTimelineTrackMute(sampleTracks(), 'overlay'));
+  it('tắt tiếng track chính không làm đổi cấu trúc phát', () => {
+    const before = getMainTrackPlaybackSegments(sampleTracks());
+    const after = getMainTrackPlaybackSegments(
+      toggleTimelineTrackMute(sampleTracks(), mainTimelineTrackId),
+    );
 
-    expect(after.find((segment) => segment.clipId === 'c')?.muted).toBe(true);
+    expect(after.every((segment) => segment.muted)).toBe(true);
     expect(areTimelineSegmentsEquivalent(before, after)).toBe(true);
+  });
+});
+
+describe('clip chữ và thuộc tính', () => {
+  it('chữ mặc định dài 5 giây, trắng, đậm, đặt tại playhead', () => {
+    expect(createTextClip(7)).toMatchObject({
+      kind: 'text',
+      mediaId: '',
+      start: 7,
+      trimStart: 0,
+      trimEnd: 5,
+      text: { content: 'Nhập chữ', size: 10, color: '#FFFFFF', bold: true },
+    });
+  });
+
+  it('thả chữ vào track chính thì tạo track mới, không đẩy video', () => {
+    const text = { ...createTextClip(2), id: 'text' };
+    const tracks = addTimelineClip(sampleTracks(), text, { kind: 'main', index: 0 }, 'new');
+
+    expect(starts(tracks[0])).toEqual([
+      ['a', 0],
+      ['b', 5],
+    ]);
+    expect(starts(tracks.at(-1))).toEqual([['text', 2]]);
+  });
+
+  it('cập nhật vị trí và kiểu chữ của đúng clip', () => {
+    const tracks = updateTimelineClip(sampleTracks(), 'c', {
+      transform: { scale: 0.5, x: 0.3, y: -0.2 },
+    });
+
+    expect(tracks[1]?.clips[0]?.transform).toEqual({ scale: 0.5, x: 0.3, y: -0.2 });
+    expect(tracks[1]?.clips[1]?.transform).toBeUndefined();
   });
 });

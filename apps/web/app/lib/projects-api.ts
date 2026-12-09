@@ -35,9 +35,41 @@ function isProjectSummary(value: unknown): value is ProjectSummary {
   );
 }
 
+function isOptionalTransform(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      typeof value.scale === 'number' &&
+      typeof value.x === 'number' &&
+      typeof value.y === 'number')
+  );
+}
+
+function isProjectClip(clip: unknown): boolean {
+  if (
+    !isRecord(clip) ||
+    typeof clip.id !== 'string' ||
+    typeof clip.start !== 'number' ||
+    typeof clip.trimStart !== 'number' ||
+    typeof clip.trimEnd !== 'number' ||
+    !isOptionalTransform(clip.transform)
+  ) {
+    return false;
+  }
+
+  // Clip chữ không có tệp; video/ảnh phải trỏ tới asset.
+  return clip.kind === 'text'
+    ? isRecord(clip.text) && typeof clip.text.content === 'string'
+    : (clip.kind === 'video' || clip.kind === 'image') && typeof clip.assetId === 'string';
+}
+
 function isProjectTimeline(value: unknown): value is ProjectTimeline {
   return (
     isRecord(value) &&
+    (value.canvas === undefined ||
+      (isRecord(value.canvas) &&
+        typeof value.canvas.width === 'number' &&
+        typeof value.canvas.height === 'number')) &&
     Array.isArray(value.tracks) &&
     value.tracks.every(
       (track) =>
@@ -45,16 +77,7 @@ function isProjectTimeline(value: unknown): value is ProjectTimeline {
         typeof track.id === 'string' &&
         typeof track.muted === 'boolean' &&
         Array.isArray(track.clips) &&
-        track.clips.every(
-          (clip) =>
-            isRecord(clip) &&
-            typeof clip.id === 'string' &&
-            typeof clip.assetId === 'string' &&
-            (clip.kind === 'video' || clip.kind === 'image') &&
-            typeof clip.start === 'number' &&
-            typeof clip.trimStart === 'number' &&
-            typeof clip.trimEnd === 'number',
-        ),
+        track.clips.every(isProjectClip),
     )
   );
 }

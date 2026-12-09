@@ -86,6 +86,7 @@ interface EditorTimelineProps {
   onScrubEnd: (time: number) => void;
   onScrubCancel: () => void;
   onSelectClip: (clip: TimelineClip) => void;
+  onClearSelection: () => void;
   onSplitAtPlayhead: () => void;
   onTrimCancel: () => void;
   onTrimCommit: () => void;
@@ -202,6 +203,7 @@ export function EditorTimeline({
   onScrubEnd,
   onScrubCancel,
   onSelectClip,
+  onClearSelection,
   onSplitAtPlayhead,
   onTrimCancel,
   onTrimCommit,
@@ -382,6 +384,14 @@ export function EditorTimeline({
 
     if (timelineDuration > 0 && !isRulerClick) {
       onSeek(getTimeAtClientX(event.clientX));
+    }
+
+    if (
+      !isRulerClick &&
+      event.target instanceof Element &&
+      !event.target.closest('.timeline-clip')
+    ) {
+      onClearSelection();
     }
   };
 
@@ -711,9 +721,9 @@ export function EditorTimeline({
                 }`}
               >
                 {track.clips.map((clip) => {
-                  const media = mediaById.get(clip.mediaId);
+                  const media = mediaById.get(clip.mediaId) ?? null;
 
-                  return media ? (
+                  return media || clip.kind === 'text' ? (
                     <TimelineTrackClip
                       key={clip.id}
                       clip={clip}

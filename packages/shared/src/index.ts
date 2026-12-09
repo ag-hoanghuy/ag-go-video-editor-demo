@@ -104,16 +104,32 @@ export interface GetRenderPlaybackUrlResponse {
   expiresIn: number;
 }
 
-export type ProjectClipKind = 'video' | 'image';
+export type ProjectClipKind = 'video' | 'image' | 'text';
 
-// Timeline lưu trong dự án tham chiếu media bằng assetId, không lưu URL ký tạm.
+// Quy ước giống CapCut: x, y chuẩn hóa -1..1 quanh tâm khung (y dương là lên trên), scale 1 = vừa khung.
+export interface ProjectClipTransform {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+export interface ProjectTextStyle {
+  content: string;
+  size: number;
+  color: string;
+  bold: boolean;
+}
+
+// Timeline lưu trong dự án tham chiếu media bằng assetId, không lưu URL ký tạm; clip chữ không có assetId.
 export interface ProjectTimelineClip {
   id: string;
-  assetId: string;
   kind: ProjectClipKind;
+  assetId?: string;
   start: number;
   trimStart: number;
   trimEnd: number;
+  transform?: ProjectClipTransform;
+  text?: ProjectTextStyle;
 }
 
 export interface ProjectTimelineTrack {
@@ -122,7 +138,14 @@ export interface ProjectTimelineTrack {
   clips: ProjectTimelineClip[];
 }
 
+export interface ProjectCanvas {
+  width: number;
+  height: number;
+}
+
 export interface ProjectTimeline {
+  // Thiếu ở dự án lưu trước khi có tỉ lệ khung: mặc định 1920x1080.
+  canvas?: ProjectCanvas;
   tracks: ProjectTimelineTrack[];
 }
 

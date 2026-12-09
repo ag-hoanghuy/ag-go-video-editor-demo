@@ -1,0 +1,83 @@
+export interface SyncedMediaElement {
+  currentTime: number;
+  paused: boolean;
+  muted: boolean;
+  play: () => Promise<void>;
+  pause: () => void;
+}
+
+export interface TimelineSyncSpan {
+  id: string;
+  start: number;
+  end: number;
+  sourceStart: number;
+  muted: boolean;
+}
+
+export interface TimelineMediaSyncState {
+  spans: readonly TimelineSyncSpan[];
+  time: number;
+  isPlaying: boolean;
+  now: number;
+}
+
+const spanEpsilon = 0.000001;
+// Lúc bắt đầu phát hoặc khi đang dừng thì tua chính xác tới đúng khung hình.
+const startToleranceSeconds = 0.04;
+// Đang phát thì cho lệch nhẹ mới tua lại, tránh giật hình vì tua liên tục.
+const driftToleranceSeconds = 0.12;
+// Video chính đang chờ dữ liệu (timeline đứng yên) quá lâu thì dừng lớp phủ để không chạy lệch.
+const timelineStallPauseMs = 200;
+
+// Đồng bộ các thẻ video lớp phủ theo đồng hồ timeline do bộ phát chính điều khiển.
+export class TimelineMediaSync {
+  private lastTime: number | null = null;
+  private lastAdvanceAt = 0;
+
+  constructor(private readonly getElement: (spanId: string) => SyncedMediaElement | null) {}
+
+  update(state: TimelineMediaSyncState): void {
+    const { spans, time, isPlaying, now } = state;
+
+    if (this.lastTime === null || Math.abs(time - this.lastTime) > spanEpsilon) {
+      this.lastTime = time;
+      this.lastAdvanceAt = now;
+    }
+
+    const isTimelineStalled = now - this.lastAdvanceAt > timelineStallPauseMs;
+
+    for (const span of spans) {
+      const element = this.getElement(span.id);
+
+      if (!element) {
+        continue;
+      }
+
+      element.muted = span.muted;
+      const isCovering = time >= span.start - spanEpsilon && time < span.end;
+      const expectedTime = isCovering ? span.sourceStart + (time - span.start) : span.sourceStart;
+
+      if (isPlaying && isCovering && !isTimelineStalled) {
+        const tolerance = element.paused ? startToleranceSeconds : driftToleranceSeconds;
+
+        if (Math.abs(element.currentTime - expectedTime) > tolerance) {
+          element.currentTime = expectedTime;
+        }
+
+        if (element.paused) {
+          void element.play().catch(() => undefined);
+        }
+
+        continue;
+      }
+
+      if (!element.paused) {
+        element.pause();
+      }
+
+      if (Math.abs(element.currentTime - expectedTime) > startToleranceSeconds) {
+        element.currentTime = expectedTime;
+      }
+    }
+  }
+}

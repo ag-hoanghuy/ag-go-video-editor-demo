@@ -1,4 +1,4 @@
-import type { ProjectResponse, ProjectSummary } from '@ag-go-video-editor/shared';
+import type { ProjectCanvas, ProjectResponse, ProjectSummary } from '@ag-go-video-editor/shared';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { LocalMediaItem } from '../lib/local-media';
 import { fromProjectTimeline, getProjectSaveKey, toProjectTimeline } from '../lib/project-timeline';
@@ -25,8 +25,9 @@ type PersistencePhase = 'loading' | 'idle' | 'saving' | 'error' | 'conflict' | '
 
 interface UseProjectPersistenceOptions {
   tracks: readonly TimelineTrack[];
+  canvas: ProjectCanvas;
   mediaItems: readonly LocalMediaItem[];
-  onProjectLoaded: (tracks: TimelineTrack[]) => void;
+  onProjectLoaded: (tracks: TimelineTrack[], canvas: ProjectCanvas) => void;
 }
 
 const projectQueryParameter = 'project';
@@ -87,6 +88,7 @@ async function openInitialProject(signal: AbortSignal): Promise<ProjectResponse>
 
 export function useProjectPersistence({
   tracks,
+  canvas,
   mediaItems,
   onProjectLoaded,
 }: UseProjectPersistenceOptions) {
@@ -99,8 +101,8 @@ export function useProjectPersistence({
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const isLeavingRef = useRef(false);
   const projectTimeline = useMemo(
-    () => toProjectTimeline(tracks, mediaItems),
-    [tracks, mediaItems],
+    () => toProjectTimeline(tracks, mediaItems, canvas),
+    [canvas, tracks, mediaItems],
   );
   const currentKey = projectTimeline ? getProjectSaveKey(projectName, projectTimeline) : null;
   const isDirty = savedKey !== null && currentKey !== savedKey;
@@ -112,7 +114,8 @@ export function useProjectPersistence({
     setSavedKey(getProjectSaveKey(loaded.name, loaded.timeline));
     setSavedAt(new Date(loaded.updatedAt));
     setPhase('idle');
-    onProjectLoaded(fromProjectTimeline(loaded.timeline));
+    const opened = fromProjectTimeline(loaded.timeline);
+    onProjectLoaded(opened.tracks, opened.canvas);
   });
 
   const showUnavailable = useEffectEvent((error: unknown) => {

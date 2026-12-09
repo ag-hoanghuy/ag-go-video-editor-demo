@@ -26,6 +26,9 @@ export interface LocalMediaItem {
   // Video nặng từ máy chủ phát bằng proxy nhẹ nếu đã có; tệp vừa nhập phát bằng blob local.
   objectUrl: string;
   duration: number | null;
+  // Kích thước gốc để tính khung chọn trên xem trước; null khi chưa đọc được.
+  width: number | null;
+  height: number | null;
   thumbnailUrl: string | null;
   status: LocalMediaStatus;
   errorMessage: string | null;
@@ -154,6 +157,8 @@ export function createLibraryMediaItem(asset: AssetResponse): LocalMediaItem {
     file: null,
     objectUrl: asset.previewUrl ?? contentUrl,
     duration: asset.durationSeconds,
+    width: asset.width,
+    height: asset.height,
     thumbnailUrl: isReady ? thumbnailUrl : null,
     status: isReady ? (needsBrowserProcessing ? 'processing' : 'ready') : 'error',
     errorMessage: null,
@@ -179,10 +184,16 @@ export function getLocalMediaErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Không thể xử lý video này.';
 }
 
-export async function readLocalVideoDuration(
+export interface LocalVideoMetadata {
+  duration: number;
+  width: number | null;
+  height: number | null;
+}
+
+export async function readLocalVideoMetadata(
   objectUrl: string,
   signal: AbortSignal,
-): Promise<number> {
+): Promise<LocalVideoMetadata> {
   throwIfAborted(signal);
 
   const video = document.createElement('video');
@@ -207,7 +218,11 @@ export async function readLocalVideoDuration(
       throw new Error('Thời lượng video không hợp lệ.');
     }
 
-    return video.duration;
+    return {
+      duration: video.duration,
+      width: video.videoWidth || null,
+      height: video.videoHeight || null,
+    };
   } finally {
     releaseVideo(video);
   }
@@ -307,4 +322,13 @@ export function formatMediaFileSize(size: number): string {
 
   const fractionDigits = value >= 10 ? 1 : 2;
   return `${value.toFixed(fractionDigits)} ${units[unitIndex]}`;
+}
+
+export function readLocalImageSize(objectUrl: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    image.onerror = () => reject(new Error('Không đọc được kích thước ảnh.'));
+    image.src = objectUrl;
+  });
 }
