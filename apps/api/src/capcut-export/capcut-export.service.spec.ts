@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { BadRequestException } from '@nestjs/common';
 import type { ProjectResponse, ProjectTimeline } from '@ag-go-video-editor/shared';
 import { writeFile } from 'node:fs/promises';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import type { Repository } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 import type { AssetEntity } from '../assets/entities/asset.entity';
@@ -40,7 +40,11 @@ function videoTimeline(assetId = videoAsset.id): ProjectTimeline {
   };
 }
 
-function setup(timeline: ProjectTimeline, assets: AssetEntity[] = [videoAsset]) {
+function setup(
+  timeline: ProjectTimeline,
+  assets: AssetEntity[] = [videoAsset],
+  openSource: () => Readable = () => Readable.from([videoBytes]),
+) {
   const opened: string[] = [];
   const readKeys: string[] = [];
   const blankCovers: Array<{ width: number; height: number }> = [];
@@ -63,7 +67,7 @@ function setup(timeline: ProjectTimeline, assets: AssetEntity[] = [videoAsset]) 
     },
     openObjectStream: (key: string) => {
       opened.push(key);
-      return Readable.from([videoBytes]);
+      return openSource();
     },
   };
   const ffmpegService = {
@@ -125,6 +129,31 @@ describe('CapcutExportService', () => {
 
     expect(blankCovers).toEqual([{ width: 360, height: 640 }]);
     expect(zip.names).toContain('Phim_thu-5cbf2d54/draft_cover.jpg');
+  });
+
+  it('người tải ngắt giữa chừng: hủy gói ZIP và luồng R2, lỗi lặp lại sau đó không làm sập', async () => {
+    const sources: PassThrough[] = [];
+    // Luồng R2 giả không bao giờ kết thúc, như kết nối còn treo khi người dùng hủy tải.
+    const { service } = setup(videoTimeline(), [videoAsset], () => {
+      const source = new PassThrough();
+      source.write(videoBytes);
+      sources.push(source);
+      return source;
+    });
+    const cancelled = new AbortController();
+
+    const file = await service.createExport(projectId, cancelled.signal);
+    file.stream.resume();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    cancelled.abort();
+
+    expect(sources.length).toBe(1);
+    expect(sources.every((source) => source.destroyed)).toBe(true);
+    expect(file.stream.destroyed).toBe(true);
+    expect(() => {
+      file.stream.emit('error', new Error('aborted'));
+      file.stream.emit('error', new Error('aborted'));
+    }).not.toThrow();
   });
 
   it('kiểm tra trước báo lỗi tiếng Việt khi tệp không còn sẵn sàng', async () => {

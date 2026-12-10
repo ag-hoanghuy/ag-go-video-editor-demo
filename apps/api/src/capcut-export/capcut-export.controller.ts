@@ -1,4 +1,5 @@
-import { Controller, Get, HttpCode, Param, StreamableFile } from '@nestjs/common';
+import { Controller, Get, HttpCode, Param, Res, StreamableFile } from '@nestjs/common';
+import type { ServerResponse } from 'node:http';
 import { ProjectIdParamDto } from '../projects/dto/project-id-param.dto';
 import { CapcutExportService } from './capcut-export.service';
 
@@ -13,8 +14,18 @@ export class CapcutExportController {
   }
 
   @Get()
-  async exportProject(@Param() params: ProjectIdParamDto): Promise<StreamableFile> {
-    const file = await this.capcutExportService.createExport(params.projectId);
+  async exportProject(
+    @Param() params: ProjectIdParamDto,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ): Promise<StreamableFile> {
+    const cancelled = new AbortController();
+    // 'close' cũng đến khi tải xong; chỉ hủy khi kết nối đóng lúc chưa gửi hết.
+    response.on('close', () => {
+      if (!response.writableFinished) {
+        cancelled.abort();
+      }
+    });
+    const file = await this.capcutExportService.createExport(params.projectId, cancelled.signal);
 
     return new StreamableFile(file.stream, {
       type: 'application/zip',

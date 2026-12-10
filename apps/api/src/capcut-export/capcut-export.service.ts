@@ -50,13 +50,27 @@ export class CapcutExportService {
     await this.prepareExport(projectId);
   }
 
-  async createExport(projectId: string): Promise<CapcutExportFile> {
+  // signal báo người tải đã ngắt: hủy ngay gói ZIP và các kết nối R2 thay vì để treo tới khi R2 tự cắt.
+  async createExport(projectId: string, signal?: AbortSignal): Promise<CapcutExportFile> {
     const { timeline, assets } = await this.prepareExport(projectId);
     const cover = await this.createCover(timeline, assets);
+    const sources: Readable[] = [];
     const stream = await exportCapcutZip(timeline, {
       cover,
-      mediaSource: this.createMediaSource(timeline, assets),
+      mediaSource: this.createMediaSource(timeline, assets, sources),
     });
+    // Nest chỉ nghe lỗi đầu tiên của stream trả về; lỗi lặp lại (vd. R2 ngắt giữa chừng) không được làm sập tiến trình.
+    stream.on('error', () => this.logger.warn(`Dự án ${projectId}: gói CapCut dừng giữa chừng`));
+    const abort = () => {
+      sources.forEach((source) => source.destroy());
+      stream.destroy();
+    };
+
+    if (signal?.aborted) {
+      abort();
+    } else {
+      signal?.addEventListener('abort', abort, { once: true });
+    }
 
     return { fileName: `${timeline.name}.zip`, stream };
   }
@@ -87,7 +101,11 @@ export class CapcutExportService {
     }
   }
 
-  private createMediaSource(timeline: Timeline, assets: Map<string, AssetEntity>): MediaSource {
+  private createMediaSource(
+    timeline: Timeline,
+    assets: Map<string, AssetEntity>,
+    openedSources: Readable[],
+  ): MediaSource {
     const assetsByFile = new Map(
       timeline.assets.flatMap((item) => {
         const asset = assets.get(item.id);
@@ -106,7 +124,11 @@ export class CapcutExportService {
 
     return {
       size: async (file) => Number(findAsset(file).sizeBytes),
-      open: (file) => this.storageService.openObjectStream(findAsset(file).storageKey),
+      open: (file) => {
+        const source = this.storageService.openObjectStream(findAsset(file).storageKey);
+        openedSources.push(source);
+        return source;
+      },
     };
   }
 

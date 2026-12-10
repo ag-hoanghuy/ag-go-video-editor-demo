@@ -15,7 +15,7 @@ import {
   type CORSRule,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -59,6 +59,7 @@ function isMissingCorsError(error: unknown): boolean {
 
 @Injectable()
 export class StorageService {
+  private readonly logger = new Logger(StorageService.name);
   private readonly client: S3Client;
 
   constructor(@Inject(R2_CONFIG) private readonly config: R2Config) {
@@ -101,12 +102,7 @@ export class StorageService {
   }
 
   async downloadObjectToFile(objectKey: string, filePath: string): Promise<void> {
-    const response = await this.client.send(
-      new GetObjectCommand({
-        Bucket: this.config.bucket,
-        Key: objectKey,
-      }),
-    );
+    const response = await this.getObject(objectKey);
 
     if (!response.Body || !(response.Body instanceof Readable)) {
       throw new Error('R2 không trả về stream cho video nguồn.');
@@ -116,13 +112,7 @@ export class StorageService {
   }
 
   async readObjectStart(objectKey: string, byteLength: number): Promise<Uint8Array> {
-    const response = await this.client.send(
-      new GetObjectCommand({
-        Bucket: this.config.bucket,
-        Key: objectKey,
-        Range: `bytes=0-${byteLength - 1}`,
-      }),
-    );
+    const response = await this.getObject(objectKey, `bytes=0-${byteLength - 1}`);
 
     if (!response.Body) {
       throw new Error('R2 không trả về nội dung object.');
@@ -132,9 +122,7 @@ export class StorageService {
   }
 
   async readObject(objectKey: string): Promise<Uint8Array> {
-    const response = await this.client.send(
-      new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
-    );
+    const response = await this.getObject(objectKey);
 
     if (!response.Body) {
       throw new Error('R2 không trả về nội dung object.');
@@ -145,7 +133,9 @@ export class StorageService {
 
   // Chỉ gửi GET khi stream được đọc lần đầu: ZIP nhiều tệp không mở sẵn mọi kết nối tới R2.
   openObjectStream(objectKey: string): Readable {
-    return Readable.from(this.readObjectChunks(objectKey), { objectMode: false });
+    const stream = Readable.from(this.readObjectChunks(objectKey), { objectMode: false });
+    stream.on('error', (error: Error) => this.logLateReadError(error));
+    return stream;
   }
 
   async uploadFile(options: UploadFileOptions): Promise<void> {
@@ -307,10 +297,30 @@ export class StorageService {
     );
   }
 
-  private async *readObjectChunks(objectKey: string): AsyncGenerator<Buffer> {
+  /*
+   * Bên đọc (pipeline, transformToByteArray, archiver) chỉ nghe lỗi trong lúc đang đọc. Kết nối R2 bị ngắt
+   * sau đó vẫn phát 'error' và làm sập cả tiến trình nếu không ai nghe, nên luôn gắn sẵn một bộ nghe.
+   */
+  private async getObject(objectKey: string, range?: string) {
     const response = await this.client.send(
-      new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
+      new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey, Range: range }),
     );
+
+    if (response.Body instanceof Readable) {
+      response.Body.on('error', (error: Error) => this.logLateReadError(error));
+    }
+
+    return response;
+  }
+
+  private logLateReadError(error: Error): void {
+    // Lỗi SDK có thể kèm URL ký tạm nên chỉ ghi mã lỗi.
+    const code = (error as NodeJS.ErrnoException).code ?? error.name;
+    this.logger.warn(`Kết nối đọc R2 bị ngắt (${code})`);
+  }
+
+  private async *readObjectChunks(objectKey: string): AsyncGenerator<Buffer> {
+    const response = await this.getObject(objectKey);
 
     if (!response.Body || !(response.Body instanceof Readable)) {
       throw new Error('R2 không trả về stream cho tệp media.');
