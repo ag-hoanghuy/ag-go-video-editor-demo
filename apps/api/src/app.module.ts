@@ -6,6 +6,7 @@ import { CapcutExportModule } from './capcut-export/capcut-export.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { PremiereExportModule } from './premiere-export/premiere-export.module';
+import { ProjectRenderModule } from './project-render/project-render.module';
 import { ProjectsModule } from './projects/projects.module';
 import { RendersModule } from './renders/renders.module';
 
@@ -22,6 +23,7 @@ import { RendersModule } from './renders/renders.module';
     RendersModule,
     CapcutExportModule,
     PremiereExportModule,
+    ProjectRenderModule,
   ],
 })
 export class AppModule {}

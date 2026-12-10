@@ -5,6 +5,19 @@ interface ProcessResult {
   stdout: string;
 }
 
+interface ProcessOptions {
+  cwd?: string;
+  signal?: AbortSignal;
+  onStdout?: (chunk: string) => void;
+}
+
+export interface RenderVideoOptions {
+  // Đường dẫn trong arguments là tương đối với cwd để filter (vd. ass) không phải escape ổ đĩa Windows.
+  cwd: string;
+  signal: AbortSignal;
+  onProgress: (renderedSeconds: number) => void;
+}
+
 interface TrimVideoOptions {
   inputPath: string;
   outputPath: string;
@@ -252,18 +265,54 @@ export class FfmpegService {
     ]);
   }
 
-  private runProcess(executable: string, arguments_: string[]): Promise<ProcessResult> {
+  // ffmpeg ghi tiến độ dạng "out_time_us=..." ra stdout nhờ -progress pipe:1.
+  async renderVideo(arguments_: string[], options: RenderVideoOptions): Promise<void> {
+    let pending = '';
+
+    await this.runProcess('ffmpeg', ['-progress', 'pipe:1', '-nostats', ...arguments_], {
+      cwd: options.cwd,
+      signal: options.signal,
+      onStdout: (chunk) => {
+        const lines = `${pending}${chunk}`.split('\n');
+        pending = lines.pop() ?? '';
+
+        for (const line of lines) {
+          const match = /^out_time_us=(\d+)/.exec(line.trim());
+
+          if (match) {
+            options.onProgress(Number(match[1]) / 1_000_000);
+          }
+        }
+      },
+    });
+  }
+
+  private runProcess(
+    executable: string,
+    arguments_: string[],
+    options: ProcessOptions = {},
+  ): Promise<ProcessResult> {
     return new Promise((resolve, reject) => {
+      if (options.signal?.aborted) {
+        reject(new Error(`${executable} đã bị hủy.`));
+        return;
+      }
+
       const childProcess = spawn(executable, arguments_, {
+        cwd: options.cwd,
         shell: false,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let stdout = '';
       let stderr = '';
+      const kill = () => childProcess.kill('SIGKILL');
 
+      options.signal?.addEventListener('abort', kill, { once: true });
+      childProcess.once('close', () => options.signal?.removeEventListener('abort', kill));
       childProcess.stdout.on('data', (chunk: Buffer) => {
         stdout = appendProcessOutput(stdout, chunk);
+        options.onStdout?.(chunk.toString('utf8'));
       });
       childProcess.stderr.on('data', (chunk: Buffer) => {
         stderr = appendProcessOutput(stderr, chunk);

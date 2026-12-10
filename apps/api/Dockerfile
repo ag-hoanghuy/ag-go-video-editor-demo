@@ -30,8 +30,9 @@ RUN pnpm --filter @ag-go-video-editor/shared build \
 
 FROM node:22-bookworm-slim AS runtime
 
+# fonts-liberation2 thay Arial (cùng kích thước chữ, có dấu tiếng Việt) để video MP4 xuất ra vẽ chữ giống bản xem trước.
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ffmpeg \
+    && apt-get install --yes --no-install-recommends ffmpeg fonts-liberation2 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production

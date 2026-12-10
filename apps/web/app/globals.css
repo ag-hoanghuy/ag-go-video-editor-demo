@@ -1761,3 +1761,31 @@ video:focus-visible,
     min-height: 680px;
   }
 }
+
+/* Hộp thoại xuất video MP4. */
+.project-render {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 8px;
+}
+
+.project-render-meta {
+  color: var(--text-tertiary);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-render-status {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-render-status.is-error {
+  color: var(--danger);
+}
+
+.project-render-note {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}

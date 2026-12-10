@@ -33,6 +33,11 @@ interface UploadFileOptions {
   objectKey: string;
 }
 
+interface DownloadObjectOptions {
+  signal?: AbortSignal;
+  onBytes?: (byteLength: number) => void;
+}
+
 export interface PresignedUrlResult {
   url: string;
   expiresIn: number;
@@ -101,14 +106,30 @@ export class StorageService {
     return getSignedUrl(this.client, command, { expiresIn: this.config.playbackUrlTtlSeconds });
   }
 
-  async downloadObjectToFile(objectKey: string, filePath: string): Promise<void> {
+  async downloadObjectToFile(
+    objectKey: string,
+    filePath: string,
+    options: DownloadObjectOptions = {},
+  ): Promise<void> {
     const response = await this.getObject(objectKey);
 
     if (!response.Body || !(response.Body instanceof Readable)) {
       throw new Error('R2 không trả về stream cho video nguồn.');
     }
 
-    await pipeline(response.Body, createWriteStream(filePath, { flags: 'wx' }));
+    const { onBytes, signal } = options;
+
+    await pipeline(
+      response.Body,
+      async function* (source: AsyncIterable<Buffer>) {
+        for await (const chunk of source) {
+          onBytes?.(chunk.length);
+          yield chunk;
+        }
+      },
+      createWriteStream(filePath, { flags: 'wx' }),
+      { signal },
+    );
   }
 
   async readObjectStart(objectKey: string, byteLength: number): Promise<Uint8Array> {

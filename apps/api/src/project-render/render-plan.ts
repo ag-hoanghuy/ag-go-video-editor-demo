@@ -1,0 +1,118 @@
+import type {
+  ProjectCanvas,
+  ProjectClipTransform,
+  ProjectTextStyle,
+  ProjectTimeline,
+} from '@ag-go-video-editor/shared';
+import type { AssetEntity } from '../assets/entities/asset.entity';
+
+export class RenderPlanError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RenderPlanError';
+  }
+}
+
+export type RenderSourceAsset = Pick<AssetEntity, 'id' | 'kind'>;
+
+export interface RenderMediaLayer {
+  type: 'media';
+  assetId: string;
+  kind: 'video' | 'image';
+  start: number;
+  duration: number;
+  sourceStart: number;
+  transform: ProjectClipTransform;
+}
+
+export interface RenderTextLayer {
+  type: 'text';
+  start: number;
+  duration: number;
+  text: ProjectTextStyle;
+  transform: ProjectClipTransform;
+}
+
+export interface RenderTrack {
+  muted: boolean;
+  layers: Array<RenderMediaLayer | RenderTextLayer>;
+}
+
+export interface RenderPlan {
+  canvas: ProjectCanvas;
+  fps: number;
+  durationSeconds: number;
+  assetIds: string[];
+  // Track đầu nằm dưới cùng, giống thứ tự lớp trên web.
+  tracks: RenderTrack[];
+}
+
+export const renderFps = 30;
+const defaultCanvas: ProjectCanvas = { width: 1920, height: 1080 };
+const identityTransform: ProjectClipTransform = { scale: 1, x: 0, y: 0 };
+// Clip ngắn hơn một khung hình không hiện được nên bỏ qua.
+const minimumLayerDuration = 1 / renderFps;
+
+export function toRenderPlan(
+  timeline: ProjectTimeline,
+  assets: ReadonlyMap<string, RenderSourceAsset>,
+): RenderPlan {
+  const assetIds = new Set<string>();
+  const tracks = timeline.tracks.map((track): RenderTrack => {
+    const layers: RenderTrack['layers'] = [];
+
+    for (const clip of [...track.clips].sort((left, right) => left.start - right.start)) {
+      const duration = clip.trimEnd - clip.trimStart;
+      const transform = clip.transform ?? identityTransform;
+
+      if (duration < minimumLayerDuration) {
+        continue;
+      }
+
+      if (clip.kind === 'text') {
+        if (clip.text?.content.trim()) {
+          layers.push({ type: 'text', start: clip.start, duration, text: clip.text, transform });
+        }
+
+        continue;
+      }
+
+      const asset = clip.assetId ? assets.get(clip.assetId) : undefined;
+
+      if (!asset) {
+        throw new RenderPlanError(
+          'Dự án dùng tệp đã bị xóa khỏi thư viện. Gỡ clip đó rồi xuất lại.',
+        );
+      }
+
+      assetIds.add(asset.id);
+      layers.push({
+        type: 'media',
+        assetId: asset.id,
+        kind: asset.kind,
+        start: clip.start,
+        duration,
+        sourceStart: asset.kind === 'video' ? clip.trimStart : 0,
+        transform,
+      });
+    }
+
+    return { muted: track.muted, layers };
+  });
+  const durationSeconds = Math.max(
+    0,
+    ...tracks.flatMap((track) => track.layers.map((layer) => layer.start + layer.duration)),
+  );
+
+  if (durationSeconds === 0) {
+    throw new RenderPlanError('Dự án chưa có clip nào để xuất.');
+  }
+
+  return {
+    canvas: timeline.canvas ?? defaultCanvas,
+    fps: renderFps,
+    durationSeconds,
+    assetIds: [...assetIds],
+    tracks: tracks.filter((track) => track.layers.length > 0),
+  };
+}

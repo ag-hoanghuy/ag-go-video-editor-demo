@@ -1,0 +1,121 @@
+import type { ProjectTimeline } from '@ag-go-video-editor/shared';
+import { describe, expect, it } from 'vitest';
+import { RenderPlanError, toRenderPlan, type RenderSourceAsset } from './render-plan';
+
+const assets = new Map<string, RenderSourceAsset>([
+  ['video', { id: 'video', kind: 'video' }],
+  ['image', { id: 'image', kind: 'image' }],
+]);
+
+describe('toRenderPlan', () => {
+  it('giữ thứ tự track, sắp clip theo thời gian và tính tổng thời lượng tới clip kết thúc muộn nhất', () => {
+    const timeline: ProjectTimeline = {
+      tracks: [
+        {
+          id: 'main',
+          muted: false,
+          clips: [
+            { id: 'b', kind: 'image', assetId: 'image', start: 3, trimStart: 0, trimEnd: 2 },
+            { id: 'a', kind: 'video', assetId: 'video', start: 0, trimStart: 1.5, trimEnd: 4.5 },
+          ],
+        },
+        {
+          id: 'overlay',
+          muted: true,
+          clips: [
+            {
+              id: 'c',
+              kind: 'text',
+              start: 4,
+              trimStart: 0,
+              trimEnd: 3,
+              text: { content: 'Chào', size: 10, color: '#FFFFFF', bold: false },
+            },
+          ],
+        },
+      ],
+    };
+
+    const plan = toRenderPlan(timeline, assets);
+
+    expect(plan.canvas).toEqual({ width: 1920, height: 1080 });
+    expect(plan.fps).toBe(30);
+    expect(plan.durationSeconds).toBe(7);
+    expect(plan.assetIds).toEqual(['video', 'image']);
+    expect(plan.tracks[0]?.layers).toEqual([
+      {
+        type: 'media',
+        assetId: 'video',
+        kind: 'video',
+        start: 0,
+        duration: 3,
+        sourceStart: 1.5,
+        transform: { scale: 1, x: 0, y: 0 },
+      },
+      {
+        type: 'media',
+        assetId: 'image',
+        kind: 'image',
+        start: 3,
+        duration: 2,
+        sourceStart: 0,
+        transform: { scale: 1, x: 0, y: 0 },
+      },
+    ]);
+    expect(plan.tracks[1]).toMatchObject({ muted: true, layers: [{ type: 'text', start: 4 }] });
+  });
+
+  it('bỏ chữ rỗng, clip quá ngắn và track trống; dùng khung của dự án', () => {
+    const plan = toRenderPlan(
+      {
+        canvas: { width: 1080, height: 1920 },
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              { id: 'a', kind: 'video', assetId: 'video', start: 0, trimStart: 0, trimEnd: 2 },
+              { id: 'b', kind: 'video', assetId: 'video', start: 2, trimStart: 0, trimEnd: 0.01 },
+            ],
+          },
+          {
+            id: 'text',
+            muted: false,
+            clips: [
+              {
+                id: 'c',
+                kind: 'text',
+                start: 0,
+                trimStart: 0,
+                trimEnd: 5,
+                text: { content: '   ', size: 10, color: '#FFFFFF', bold: false },
+              },
+            ],
+          },
+        ],
+      },
+      assets,
+    );
+
+    expect(plan.canvas).toEqual({ width: 1080, height: 1920 });
+    expect(plan.durationSeconds).toBe(2);
+    expect(plan.tracks).toHaveLength(1);
+    expect(plan.tracks[0]?.layers).toHaveLength(1);
+  });
+
+  it('báo lỗi tiếng Việt khi clip trỏ tới tệp đã xóa hoặc dự án trống', () => {
+    const missing: ProjectTimeline = {
+      tracks: [
+        {
+          id: 'main',
+          muted: false,
+          clips: [{ id: 'a', kind: 'video', assetId: 'gone', start: 0, trimStart: 0, trimEnd: 2 }],
+        },
+      ],
+    };
+
+    expect(() => toRenderPlan(missing, assets)).toThrow(RenderPlanError);
+    expect(() => toRenderPlan(missing, assets)).toThrow(/đã bị xóa/);
+    expect(() => toRenderPlan({ tracks: [] }, assets)).toThrow(/chưa có clip/);
+  });
+});

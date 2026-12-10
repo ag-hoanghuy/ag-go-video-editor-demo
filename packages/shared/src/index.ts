@@ -104,6 +104,22 @@ export interface GetRenderPlaybackUrlResponse {
   expiresIn: number;
 }
 
+export type ProjectRenderStatus = 'preparing' | 'rendering' | 'completed' | 'failed' | 'cancelled';
+
+// progress 0..1; tệp MP4 chỉ giữ tạm trên máy chủ nên sizeBytes có khi status là completed.
+export interface ProjectRenderResponse {
+  id: string;
+  status: ProjectRenderStatus;
+  progress: number;
+  width: number;
+  height: number;
+  fps: number;
+  durationSeconds: number;
+  fileName: string;
+  sizeBytes: number | null;
+  error: string | null;
+}
+
 export type ProjectClipKind = 'video' | 'image' | 'text';
 
 // Quy ước giống CapCut: x, y chuẩn hóa -1..1 quanh tâm khung (y dương là lên trên), scale 1 = vừa khung.
