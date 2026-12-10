@@ -1,4 +1,6 @@
 import { useDraggable } from '@dnd-kit/core';
+import { Button } from 'antd';
+import { CloudUpload, ImageIcon, LoaderCircle, X } from 'lucide-react';
 import type { ChangeEvent, RefObject } from 'react';
 import { getMediaDndId, type EditorDragData } from '../lib/editor-dnd';
 import {
@@ -12,6 +14,7 @@ import {
 interface MediaLibraryProps {
   mediaItems: LocalMediaItem[];
   activeMediaId: string | null;
+  usedMediaIds: ReadonlySet<string>;
   libraryMessage: string | null;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onImport: (event: ChangeEvent<HTMLInputElement>) => void;
@@ -61,7 +64,7 @@ function getMediaStatusView(item: LocalMediaItem): MediaStatusView {
   }
 }
 
-function MediaThumbnail({ item }: { item: LocalMediaItem }) {
+function MediaThumbnail({ item, isUsed }: { item: LocalMediaItem; isUsed: boolean }) {
   return (
     <div className="media-thumbnail">
       {item.thumbnailUrl ? (
@@ -73,9 +76,14 @@ function MediaThumbnail({ item }: { item: LocalMediaItem }) {
         />
       ) : (
         <div className="media-thumbnail-placeholder" aria-hidden="true">
-          {item.status === 'processing' ? <span className="processing-spinner" /> : <span>▶</span>}
+          {item.status === 'processing' ? (
+            <LoaderCircle className="processing-spinner" size={18} />
+          ) : (
+            <ImageIcon size={18} />
+          )}
         </div>
       )}
+      {isUsed ? <span className="media-used-badge">Đã thêm</span> : null}
       <span className="media-duration-badge">
         {item.kind === 'image' ? 'Ảnh' : formatMediaDuration(item.duration)}
       </span>
@@ -113,22 +121,18 @@ function MediaUploadControls({
         <span style={{ width: `${progress}%` }} />
       </div>
       {isTransferring ? (
-        <button
-          className="media-upload-action"
-          type="button"
-          onClick={() => onPauseUpload(item.id)}
-        >
+        <Button className="media-upload-action" size="small" onClick={() => onPauseUpload(item.id)}>
           Dừng
-        </button>
+        </Button>
       ) : null}
       {canResume ? (
-        <button
+        <Button
           className="media-upload-action"
-          type="button"
+          size="small"
           onClick={() => onResumeUpload(item.id)}
         >
           {status === 'paused' ? 'Tiếp tục' : 'Thử lại'}
-        </button>
+        </Button>
       ) : null}
     </div>
   );
@@ -137,6 +141,7 @@ function MediaUploadControls({
 function MediaLibraryItem({
   item,
   isActive,
+  isUsed,
   onSelect,
   onRemove,
   onPauseUpload,
@@ -144,6 +149,7 @@ function MediaLibraryItem({
 }: {
   item: LocalMediaItem;
   isActive: boolean;
+  isUsed: boolean;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
   onPauseUpload: (id: string) => void;
@@ -169,16 +175,15 @@ function MediaLibraryItem({
       <button
         className="media-item-select"
         type="button"
+        title={`${item.name} · ${formatMediaFileSize(item.size)}`}
         onClick={() => onSelect(item.id)}
         {...attributes}
         {...listeners}
       >
-        <MediaThumbnail item={item} />
+        <MediaThumbnail item={item} isUsed={isUsed} />
         <span className="media-item-details">
-          <strong title={item.name}>{item.name}</strong>
-          <span>{formatMediaFileSize(item.size)}</span>
+          <strong>{item.name}</strong>
           <span className={`media-item-status media-item-status-${statusView.tone}`}>
-            <i aria-hidden="true" />
             {statusView.label}
           </span>
           {message ? <small>{message}</small> : null}
@@ -189,15 +194,15 @@ function MediaLibraryItem({
         onPauseUpload={onPauseUpload}
         onResumeUpload={onResumeUpload}
       />
-      <button
+      <Button
         className="media-remove-button"
-        type="button"
+        type="text"
+        size="small"
+        icon={<X size={14} />}
         aria-label={`Xóa ${item.name}`}
         title="Xóa khỏi thư viện"
         onClick={() => onRemove(item.id)}
-      >
-        ×
-      </button>
+      />
     </li>
   );
 }
@@ -205,6 +210,7 @@ function MediaLibraryItem({
 export function MediaLibrary({
   mediaItems,
   activeMediaId,
+  usedMediaIds,
   libraryMessage,
   fileInputRef,
   onImport,
@@ -216,10 +222,7 @@ export function MediaLibrary({
   return (
     <aside className="media-library" aria-label="Thư viện phương tiện">
       <div className="panel-heading">
-        <div>
-          <span className="panel-kicker">Thư viện</span>
-          <h1>Phương tiện</h1>
-        </div>
+        <h1>Phương tiện</h1>
         <span className="media-count">{mediaItems.length}</span>
       </div>
 
@@ -231,17 +234,6 @@ export function MediaLibrary({
         multiple
         onChange={onImport}
       />
-      <button
-        className="import-media-button"
-        type="button"
-        onClick={() => fileInputRef.current?.click()}
-      >
-        <span aria-hidden="true">＋</span>
-        Nhập video hoặc ảnh
-      </button>
-      <p className="media-library-hint">
-        Kéo video hoặc ảnh sẵn sàng xuống dòng thời gian. Tệp được tải lên kho lưu trữ của máy chủ.
-      </p>
 
       {libraryMessage ? (
         <p className="import-message" role="status">
@@ -249,27 +241,37 @@ export function MediaLibrary({
         </p>
       ) : null}
 
-      {mediaItems.length > 0 ? (
-        <ul className="media-list">
-          {mediaItems.map((item) => (
-            <MediaLibraryItem
-              key={item.id}
-              item={item}
-              isActive={item.id === activeMediaId}
-              onSelect={onSelect}
-              onRemove={onRemove}
-              onPauseUpload={onPauseUpload}
-              onResumeUpload={onResumeUpload}
-            />
-          ))}
-        </ul>
-      ) : (
-        <div className="media-library-empty">
-          <span aria-hidden="true">▧</span>
-          <strong>Chưa có phương tiện</strong>
-          <p>Nhập video MP4/MOV hoặc ảnh JPG/PNG/WebP để bắt đầu.</p>
-        </div>
-      )}
+      <ul className="media-list">
+        <li>
+          <button
+            className="import-media-button"
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <CloudUpload size={22} aria-hidden="true" />
+            <strong>Tải lên</strong>
+            <span>Video MP4/MOV hoặc ảnh</span>
+          </button>
+        </li>
+        {mediaItems.map((item) => (
+          <MediaLibraryItem
+            key={item.id}
+            item={item}
+            isActive={item.id === activeMediaId}
+            isUsed={usedMediaIds.has(item.id)}
+            onSelect={onSelect}
+            onRemove={onRemove}
+            onPauseUpload={onPauseUpload}
+            onResumeUpload={onResumeUpload}
+          />
+        ))}
+      </ul>
+
+      <p className="media-library-hint">
+        {mediaItems.length > 0
+          ? 'Kéo video hoặc ảnh xuống dòng thời gian để dựng.'
+          : 'Chưa có phương tiện. Tải video MP4/MOV hoặc ảnh JPG/PNG/WebP lên để bắt đầu.'}
+      </p>
     </aside>
   );
 }

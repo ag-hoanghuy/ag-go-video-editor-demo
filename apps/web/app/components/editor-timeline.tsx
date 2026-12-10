@@ -1,4 +1,19 @@
 import { useDndMonitor, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
+import { Button, Slider, Tooltip } from 'antd';
+import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  Pause,
+  Play,
+  Plus,
+  Scan,
+  Scissors,
+  Trash2,
+  Volume2,
+  VolumeX,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -10,21 +25,6 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import {
-  DeleteIcon,
-  DeleteLeftIcon,
-  DeleteRightIcon,
-  FitTimelineIcon,
-  PauseIcon,
-  PlayIcon,
-  RedoIcon,
-  SpeakerIcon,
-  SpeakerMutedIcon,
-  SplitIcon,
-  UndoIcon,
-  ZoomInIcon,
-  ZoomOutIcon,
-} from './timeline-icons';
 import { TimelinePlayhead } from './timeline-playhead';
 import { TimelineRuler } from './timeline-ruler';
 import { TimelineTrackClip } from './timeline-track-clip';
@@ -71,15 +71,12 @@ interface EditorTimelineProps {
   canCutAtPlayhead: boolean;
   canPlay: boolean;
   canDeleteSelectedClip: boolean;
-  canRedo: boolean;
-  canUndo: boolean;
   isPlaying: boolean;
   onDeleteLeft: () => void;
   onDeleteRight: () => void;
   onDeleteSelectedClip: () => void;
   onDropMedia: (mediaId: string, target: TimelineDropTarget) => void;
   onMoveClip: (clipId: string, target: TimelineDropTarget) => void;
-  onRedo: () => void;
   onSeek: (time: number) => void;
   onScrubStart: () => void;
   onScrubMove: (time: number) => void;
@@ -99,7 +96,6 @@ interface EditorTimelineProps {
   onTrimStart: (clip: TimelineClip) => void;
   onTogglePlayback: () => void;
   onToggleTrackMute: (trackId: string) => void;
-  onUndo: () => void;
 }
 
 interface TimelineDragSession {
@@ -138,17 +134,17 @@ function TimelineToolButton({
   children: ReactNode;
 }) {
   return (
-    <button
-      className="timeline-tool-button"
-      type="button"
-      disabled={disabled}
-      aria-label={label}
-      aria-keyshortcuts={keyShortcuts}
-      title={shortcutLabel ? `${label} (${shortcutLabel})` : label}
-      onClick={onClick}
-    >
-      {children}
-    </button>
+    <Tooltip title={shortcutLabel ? `${label} (${shortcutLabel})` : label}>
+      <Button
+        className="timeline-tool-button"
+        type="text"
+        icon={children}
+        disabled={disabled}
+        aria-label={label}
+        aria-keyshortcuts={keyShortcuts}
+        onClick={onClick}
+      />
+    </Tooltip>
   );
 }
 
@@ -188,15 +184,12 @@ export function EditorTimeline({
   canCutAtPlayhead,
   canPlay,
   canDeleteSelectedClip,
-  canRedo,
-  canUndo,
   isPlaying,
   onDeleteLeft,
   onDeleteRight,
   onDeleteSelectedClip,
   onDropMedia,
   onMoveClip,
-  onRedo,
   onSeek,
   onScrubStart,
   onScrubMove,
@@ -211,7 +204,6 @@ export function EditorTimeline({
   onTrimStart,
   onTogglePlayback,
   onToggleTrackMute,
-  onUndo,
 }: EditorTimelineProps) {
   const [dropPreview, setDropPreview] = useState<TimelineDropPreview | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
@@ -542,32 +534,13 @@ export function EditorTimeline({
       <div className="timeline-toolbar-shell">
         <div className="timeline-tool-group">
           <TimelineToolButton
-            label="Hoàn tác"
-            shortcutLabel="Ctrl+Z"
-            keyShortcuts="Control+Z Meta+Z"
-            disabled={!canUndo}
-            onClick={onUndo}
-          >
-            <UndoIcon />
-          </TimelineToolButton>
-          <TimelineToolButton
-            label="Làm lại"
-            shortcutLabel="Ctrl+Y"
-            keyShortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
-            disabled={!canRedo}
-            onClick={onRedo}
-          >
-            <RedoIcon />
-          </TimelineToolButton>
-          <span className="timeline-tool-divider" aria-hidden="true" />
-          <TimelineToolButton
             label="Tách tại playhead"
             shortcutLabel="Ctrl+B"
             keyShortcuts="Control+B Meta+B"
             disabled={!canCutAtPlayhead}
             onClick={onSplitAtPlayhead}
           >
-            <SplitIcon />
+            <Scissors size={16} />
           </TimelineToolButton>
           <TimelineToolButton
             label="Xóa phần bên trái playhead"
@@ -576,7 +549,7 @@ export function EditorTimeline({
             disabled={!canCutAtPlayhead}
             onClick={onDeleteLeft}
           >
-            <DeleteLeftIcon />
+            <ArrowLeftToLine size={16} />
           </TimelineToolButton>
           <TimelineToolButton
             label="Xóa phần bên phải playhead"
@@ -585,7 +558,7 @@ export function EditorTimeline({
             disabled={!canCutAtPlayhead}
             onClick={onDeleteRight}
           >
-            <DeleteRightIcon />
+            <ArrowRightToLine size={16} />
           </TimelineToolButton>
           <TimelineToolButton
             label="Xóa clip đang chọn"
@@ -594,23 +567,29 @@ export function EditorTimeline({
             disabled={!canDeleteSelectedClip}
             onClick={onDeleteSelectedClip}
           >
-            <DeleteIcon />
+            <Trash2 size={16} />
           </TimelineToolButton>
         </div>
 
         <div className="timeline-transport">
-          <button
-            className={`timeline-play-button${isPlaying ? ' timeline-play-button-active' : ''}`}
-            type="button"
-            disabled={!canPlay}
-            aria-pressed={isPlaying}
-            aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}
-            aria-keyshortcuts="Space"
-            title={`${isPlaying ? 'Tạm dừng' : 'Phát'} (Space)`}
-            onClick={onTogglePlayback}
-          >
-            {isPlaying ? <PauseIcon /> : <PlayIcon />}
-          </button>
+          <Tooltip title={`${isPlaying ? 'Tạm dừng' : 'Phát'} (Space)`}>
+            <Button
+              className={`timeline-play-button${isPlaying ? ' timeline-play-button-active' : ''}`}
+              shape="circle"
+              icon={
+                isPlaying ? (
+                  <Pause size={14} fill="currentColor" />
+                ) : (
+                  <Play size={14} fill="currentColor" />
+                )
+              }
+              disabled={!canPlay}
+              aria-pressed={isPlaying}
+              aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}
+              aria-keyshortcuts="Space"
+              onClick={onTogglePlayback}
+            />
+          </Tooltip>
           <span className="timeline-time">
             <strong>{formatTimelineTime(currentTimelineTime)}</strong>
             <span aria-hidden="true">|</span>
@@ -620,7 +599,7 @@ export function EditorTimeline({
 
         <div className="timeline-zoom-group">
           <TimelineToolButton label="Vừa khung" disabled={!hasClips} onClick={handleZoomToFit}>
-            <FitTimelineIcon />
+            <Scan size={16} />
           </TimelineToolButton>
           <TimelineToolButton
             label="Thu nhỏ"
@@ -628,20 +607,18 @@ export function EditorTimeline({
             disabled={!hasClips || pixelsPerSecond <= zoomRange.minimum}
             onClick={() => applyZoom(pixelsPerSecond / zoomButtonFactor)}
           >
-            <ZoomOutIcon />
+            <ZoomOut size={16} />
           </TimelineToolButton>
-          <input
+          <Slider
             className="timeline-zoom-slider"
-            type="range"
             min={0}
             max={zoomSliderSteps}
             step={1}
             value={getZoomSliderValue(pixelsPerSecond, zoomRange)}
             disabled={!hasClips}
-            aria-label="Mức thu phóng dòng thời gian"
-            onChange={(event) =>
-              applyZoom(getZoomFromSliderValue(Number(event.currentTarget.value), zoomRange))
-            }
+            tooltip={{ open: false }}
+            ariaLabelForHandle="Mức thu phóng dòng thời gian"
+            onChange={(value) => applyZoom(getZoomFromSliderValue(value, zoomRange))}
           />
           <TimelineToolButton
             label="Phóng to"
@@ -649,7 +626,7 @@ export function EditorTimeline({
             disabled={!hasClips || pixelsPerSecond >= zoomRange.maximum}
             onClick={() => applyZoom(pixelsPerSecond * zoomButtonFactor)}
           >
-            <ZoomInIcon />
+            <ZoomIn size={16} />
           </TimelineToolButton>
         </div>
       </div>
@@ -664,16 +641,16 @@ export function EditorTimeline({
                 key={track.id}
                 className={`timeline-track-header${index === 0 ? ' timeline-track-header-main' : ''}`}
               >
-                <button
+                <Button
                   className={`timeline-track-mute${track.muted ? ' timeline-track-mute-active' : ''}`}
-                  type="button"
+                  type="text"
+                  size="small"
+                  icon={track.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
                   aria-pressed={track.muted}
                   aria-label={track.muted ? 'Bật tiếng track' : 'Tắt tiếng track'}
                   title={track.muted ? 'Bật tiếng track' : 'Tắt tiếng track'}
                   onClick={() => onToggleTrackMute(track.id)}
-                >
-                  {track.muted ? <SpeakerMutedIcon /> : <SpeakerIcon />}
-                </button>
+                />
               </div>
             ))}
           </div>
@@ -743,7 +720,7 @@ export function EditorTimeline({
                 })}
                 {index === 0 && !hasClips ? (
                   <div className="empty-video-track">
-                    <span aria-hidden="true">＋</span>
+                    <Plus size={14} aria-hidden="true" />
                     <div>
                       <strong>Kéo video hoặc ảnh từ Thư viện xuống đây để bắt đầu.</strong>
                       <p>Thả lên phía trên để tạo track phủ.</p>

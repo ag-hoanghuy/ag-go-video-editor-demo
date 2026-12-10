@@ -8,17 +8,32 @@ import {
   useSensors,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import type { ChangeEvent, ReactNode, RefObject } from 'react';
+import { Button, Tooltip } from 'antd';
+import {
+  Clapperboard,
+  LoaderCircle,
+  MonitorPlay,
+  Music,
+  Redo2,
+  Sparkles,
+  Type,
+  Undo2,
+  type LucideIcon,
+} from 'lucide-react';
+import type { ChangeEvent, CSSProperties, RefObject } from 'react';
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
-import { CapcutExportButton } from './capcut-export-button';
+import { CanvasRatioMenu } from './canvas-ratio-menu';
 import { EditorDragOverlay } from './editor-drag-overlay';
 import { EditorTimeline } from './editor-timeline';
+import { ExportMenu } from './export-menu';
 import { MediaLibrary } from './media-library';
+import { PanelResizer } from './panel-resizer';
 import { PreviewSelection } from './preview-selection';
 import { ProjectMenu, ProjectSaveStatus } from './project-menu';
 import { PropertiesPanel, TextPanel, type ClipChanges } from './properties-panel';
 import { TimelineLayers } from './timeline-layers';
 import type { AssetResponse, ProjectCanvas } from '@ag-go-video-editor/shared';
+import { useEditorLayout } from '../hooks/use-editor-layout';
 import { useFilmstripFrameManager } from '../hooks/use-filmstrip-frame-manager';
 import { useMediaUploads } from '../hooks/use-media-uploads';
 import { useProjectPersistence } from '../hooks/use-project-persistence';
@@ -35,7 +50,6 @@ import { readEditorDragData, type EditorDragData } from '../lib/editor-dnd';
 import {
   createLibraryMediaItem,
   createLocalVideoThumbnail,
-  formatMediaDuration,
   getLocalMediaErrorMessage,
   getMediaContentType,
   getMediaKind,
@@ -45,6 +59,7 @@ import {
   type LocalMediaItem,
 } from '../lib/local-media';
 import { defaultProjectCanvas, fitCanvasInto } from '../lib/canvas';
+import { libraryWidthRange, timelineHeightRange } from '../lib/editor-layout';
 import {
   clampTimelineTime,
   getTimelinePositionAtTime,
@@ -201,6 +216,7 @@ interface PreviewWorkspaceProps {
   target: LocalVideoPreviewTarget | null;
   timelineTime: number;
   tracks: TimelineTrack[];
+  onCanvasChange: (canvas: ProjectCanvas) => void;
   onTransformStart: () => void;
   onTransformChange: (change: { x: number; y: number; scaleFactor: number }) => void;
   onTransformEnd: () => void;
@@ -526,25 +542,21 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   );
 }
 
-function TopBar({ children }: { children: ReactNode }) {
-  return (
-    <header className="editor-topbar">
-      <div className="editor-brand">
-        <span className="editor-logo" aria-hidden="true">
-          AG
-        </span>
-        <div>
-          <strong>Trình chỉnh sửa video</strong>
-          <span>Thư viện lưu trên máy chủ</span>
-        </div>
-      </div>
+type LeftPanel = 'media' | 'text';
 
-      {children}
-    </header>
-  );
+interface ToolRailItem {
+  panel: LeftPanel | null;
+  label: string;
+  icon: LucideIcon;
 }
 
-type LeftPanel = 'media' | 'text';
+// Âm thanh và Hiệu ứng chưa có tính năng nên giữ chỗ ở trạng thái khóa.
+const toolRailItems: ToolRailItem[] = [
+  { panel: 'media', label: 'Phương tiện', icon: Clapperboard },
+  { panel: null, label: 'Âm thanh', icon: Music },
+  { panel: 'text', label: 'Văn bản', icon: Type },
+  { panel: null, label: 'Hiệu ứng', icon: Sparkles },
+];
 
 function ToolRail({
   activePanel,
@@ -553,45 +565,28 @@ function ToolRail({
   activePanel: LeftPanel;
   onSelectPanel: (panel: LeftPanel) => void;
 }) {
-  const itemClass = (panel: LeftPanel) =>
-    `tool-rail-item${activePanel === panel ? ' tool-rail-item-active' : ''}`;
-
   return (
     <nav className="tool-rail" aria-label="Công cụ chỉnh sửa">
-      <button
-        className={itemClass('media')}
-        type="button"
-        aria-current={activePanel === 'media' ? 'page' : undefined}
-        onClick={() => onSelectPanel('media')}
-      >
-        <span className="tool-rail-icon" aria-hidden="true">
-          ▣
-        </span>
-        <span>Phương tiện</span>
-      </button>
-      <button className="tool-rail-item" type="button" disabled>
-        <span className="tool-rail-icon" aria-hidden="true">
-          ♪
-        </span>
-        <span>Âm thanh</span>
-      </button>
-      <button
-        className={itemClass('text')}
-        type="button"
-        aria-current={activePanel === 'text' ? 'page' : undefined}
-        onClick={() => onSelectPanel('text')}
-      >
-        <span className="tool-rail-icon tool-rail-text-icon" aria-hidden="true">
-          T
-        </span>
-        <span>Văn bản</span>
-      </button>
-      <button className="tool-rail-item" type="button" disabled>
-        <span className="tool-rail-icon" aria-hidden="true">
-          ✦
-        </span>
-        <span>Hiệu ứng</span>
-      </button>
+      <span className="editor-logo" title="AG Go – Trình chỉnh sửa video">
+        AG
+      </span>
+      {toolRailItems.map(({ panel, label, icon: Icon }) => (
+        <button
+          key={label}
+          className={`tool-rail-item${panel === activePanel ? ' tool-rail-item-active' : ''}`}
+          type="button"
+          disabled={panel === null}
+          aria-current={panel === activePanel ? 'page' : undefined}
+          onClick={() => {
+            if (panel) {
+              onSelectPanel(panel);
+            }
+          }}
+        >
+          <Icon size={20} aria-hidden="true" />
+          <span>{label}</span>
+        </button>
+      ))}
     </nav>
   );
 }
@@ -611,6 +606,7 @@ function PreviewWorkspace({
   target,
   timelineTime,
   tracks,
+  onCanvasChange,
   onTransformStart,
   onTransformChange,
   onTransformEnd,
@@ -657,12 +653,8 @@ function PreviewWorkspace({
 
   return (
     <section className="preview-workspace" aria-label="Khu vực xem trước">
-      <div className="preview-toolbar">
-        <div>
-          <span className="panel-kicker">Xem trước</span>
-          <strong>{media?.name ?? 'Chưa chọn phương tiện'}</strong>
-        </div>
-        <span className="preview-duration">{formatMediaDuration(media?.duration ?? null)}</span>
+      <div className="preview-overlay-start">
+        <CanvasRatioMenu canvas={canvas} onChange={onCanvasChange} />
       </div>
 
       <div ref={setStageElement} className="preview-stage">
@@ -733,14 +725,14 @@ function PreviewWorkspace({
         </div>
         {isVideoLoading ? (
           <div className="preview-loading" role="status">
-            <span className="processing-spinner" aria-hidden="true" />
+            <LoaderCircle className="processing-spinner" size={16} aria-hidden="true" />
             Đang tải video…
           </div>
         ) : null}
         {!media && !isTimelineGap ? (
           <div className="preview-empty">
             <span className="preview-empty-icon" aria-hidden="true">
-              ▶
+              <MonitorPlay size={26} />
             </span>
             <strong>Chọn phương tiện để xem trước</strong>
             <p>Chọn video hoặc ảnh trong thư viện để xem trước.</p>
@@ -748,21 +740,11 @@ function PreviewWorkspace({
         ) : null}
       </div>
 
-      <div className="preview-footer">
-        <span className={playbackError ? 'preview-status-error' : undefined}>
-          {playbackError ??
-            (media
-              ? isPlaying
-                ? 'Đang phát dòng thời gian'
-                : target?.mode === 'timeline'
-                  ? 'Đang xem theo vị trí dòng thời gian'
-                  : isVideoMedia
-                    ? 'Đang xem video trong thư viện'
-                    : 'Đang xem ảnh trong thư viện'
-              : 'Không có phương tiện đang chọn')}
-        </span>
-        <span>{`${canvas.width}×${canvas.height}`}</span>
-      </div>
+      {playbackError ? (
+        <p className="preview-status-error" role="alert">
+          {playbackError}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -782,6 +764,8 @@ export function LocalVideoEditor() {
   const [timelineFitRequestVersion, setTimelineFitRequestVersion] = useState(0);
   const [canvas, setCanvas] = useState<ProjectCanvas>(defaultProjectCanvas);
   const [leftPanel, setLeftPanel] = useState<LeftPanel>('media');
+  const editorLayout = useEditorLayout();
+  const { layout } = editorLayout;
   const transformStartRef = useRef<{ transform: TimelineClipTransform; textSize: number } | null>(
     null,
   );
@@ -1711,43 +1695,36 @@ export function LocalVideoEditor() {
     };
   }, []);
 
+  const usedMediaIds = new Set(getAllTimelineClips(timelineTracks).map((clip) => clip.mediaId));
+  const shellStyle = {
+    '--library-width': layout.isLibraryCollapsed ? '0px' : `${layout.libraryWidth}px`,
+    '--timeline-height': `${layout.timelineHeight}px`,
+  } as CSSProperties;
+
   return (
-    <main className="editor-shell">
-      <TopBar>
-        <ProjectMenu
-          projectId={projectPersistence.projectId}
-          projectName={projectPersistence.projectName}
-          projects={projectPersistence.projects}
-          onCreateProject={() => void projectPersistence.createNewProject()}
-          onLoadProjects={projectPersistence.loadProjects}
-          onOpenProject={projectPersistence.openProject}
-          onRenameProject={projectPersistence.renameProject}
-        />
-        <div className="editor-topbar-actions">
-          <ProjectSaveStatus
-            state={projectPersistence.saveState}
-            onReload={projectPersistence.reloadProject}
-            onRetry={projectPersistence.retrySave}
-          />
-          <CapcutExportButton
-            projectId={projectPersistence.projectId}
-            hasClips={timelineTracks.some((track) => track.clips.length > 0)}
-            onSave={projectPersistence.saveNow}
-          />
-        </div>
-      </TopBar>
+    <main className="editor-shell" style={shellStyle}>
       <DndContext
         sensors={sensors}
         onDragStart={handleDragStart}
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
-        <div className="editor-body">
-          <ToolRail activePanel={leftPanel} onSelectPanel={setLeftPanel} />
-          {leftPanel === 'media' ? (
+        <ToolRail
+          activePanel={leftPanel}
+          onSelectPanel={(panel) => {
+            setLeftPanel(panel);
+
+            if (layout.isLibraryCollapsed) {
+              editorLayout.toggleLibrary();
+            }
+          }}
+        />
+        <div className="editor-side-panel">
+          {layout.isLibraryCollapsed ? null : leftPanel === 'media' ? (
             <MediaLibrary
               mediaItems={editorState.mediaItems}
               activeMediaId={editorState.activeMediaId}
+              usedMediaIds={usedMediaIds}
               libraryMessage={libraryMessage}
               fileInputRef={fileInputRef}
               onImport={handleImport}
@@ -1759,7 +1736,70 @@ export function LocalVideoEditor() {
           ) : (
             <TextPanel onAddText={handleAddText} />
           )}
-          <div className="editor-main-column">
+        </div>
+        <PanelResizer
+          orientation="vertical"
+          label="Đổi bề rộng thư viện"
+          value={layout.libraryWidth}
+          range={libraryWidthRange}
+          direction={1}
+          onChange={editorLayout.setLibraryWidth}
+          collapse={{
+            isCollapsed: layout.isLibraryCollapsed,
+            onToggle: editorLayout.toggleLibrary,
+          }}
+        />
+        <div className="editor-main">
+          <header className="editor-topbar">
+            <div className="editor-topbar-start">
+              <ProjectMenu
+                projectId={projectPersistence.projectId}
+                projectName={projectPersistence.projectName}
+                projects={projectPersistence.projects}
+                onCreateProject={() => void projectPersistence.createNewProject()}
+                onLoadProjects={projectPersistence.loadProjects}
+                onOpenProject={projectPersistence.openProject}
+                onRenameProject={projectPersistence.renameProject}
+              />
+              <ProjectSaveStatus
+                state={projectPersistence.saveState}
+                onReload={projectPersistence.reloadProject}
+                onRetry={projectPersistence.retrySave}
+              />
+            </div>
+            <div className="editor-topbar-center">
+              <Tooltip title="Hoàn tác (Ctrl+Z)">
+                <Button
+                  className="topbar-tool-button"
+                  type="text"
+                  icon={<Undo2 size={18} />}
+                  disabled={!canUndoTimeline}
+                  aria-label="Hoàn tác"
+                  aria-keyshortcuts="Control+Z Meta+Z"
+                  onClick={handleUndoTimeline}
+                />
+              </Tooltip>
+              <Tooltip title="Làm lại (Ctrl+Y)">
+                <Button
+                  className="topbar-tool-button"
+                  type="text"
+                  icon={<Redo2 size={18} />}
+                  disabled={!canRedoTimeline}
+                  aria-label="Làm lại"
+                  aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
+                  onClick={handleRedoTimeline}
+                />
+              </Tooltip>
+            </div>
+            <div className="editor-topbar-end">
+              <ExportMenu
+                projectId={projectPersistence.projectId}
+                hasClips={hasTimelineClips}
+                onSave={projectPersistence.saveNow}
+              />
+            </div>
+          </header>
+          <div className="editor-workspace">
             <PreviewWorkspace
               activePlayerIndex={activePlayerIndex}
               canvas={canvas}
@@ -1775,60 +1815,66 @@ export function LocalVideoEditor() {
               target={previewTarget}
               timelineTime={safeTimelineTime}
               tracks={timelineTracks}
+              onCanvasChange={setCanvas}
               onTransformStart={handlePreviewTransformStart}
               onTransformChange={handlePreviewTransformChange}
               onTransformEnd={handlePreviewTransformEnd}
               onTransformCancel={handlePreviewTransformCancel}
               onClearSelection={handleClearSelection}
             />
-            <PropertiesPanel
-              canvas={canvas}
-              clip={selectedTimelineClip}
-              media={
-                editorState.mediaItems.find((item) => item.id === selectedTimelineClip?.mediaId) ??
-                null
-              }
-              onCanvasChange={setCanvas}
-              onClipChange={handleClipChange}
-              onClipEditStart={handleClipEditStart}
-              onClipEditEnd={() => dispatch({ type: 'commit-timeline-trim' })}
-            />
-            <EditorTimeline
-              tracks={timelineTracks}
-              mediaItems={editorState.mediaItems}
-              selectedClipId={selectedClipId}
-              filmstripManager={filmstripFrameManager}
-              currentTimelineTime={safeTimelineTime}
-              fitRequestVersion={timelineFitRequestVersion}
-              canCutAtPlayhead={timelineCutPosition !== null}
-              canPlay={hasTimelineClips && !isTrimTransactionActive}
-              canDeleteSelectedClip={selectedTimelineClip !== null && !isTrimTransactionActive}
-              canRedo={canRedoTimeline}
-              canUndo={canUndoTimeline}
-              isPlaying={isPlaying}
-              onDeleteLeft={() => handleRemoveClipSide('left')}
-              onDeleteRight={() => handleRemoveClipSide('right')}
-              onDeleteSelectedClip={handleDeleteSelectedClip}
-              onDropMedia={handleDropMedia}
-              onMoveClip={handleMoveClip}
-              onRedo={handleRedoTimeline}
-              onSeek={handleTimelineSeek}
-              onScrubStart={handleTimelineScrubStart}
-              onScrubMove={handleTimelineScrubMove}
-              onScrubEnd={handleTimelineScrubEnd}
-              onScrubCancel={handleTimelineScrubCancel}
-              onSelectClip={handleTimelineClipSelect}
-              onClearSelection={handleClearSelection}
-              onSplitAtPlayhead={handleSplitAtPlayhead}
-              onTrimCancel={handleTimelineTrimCancel}
-              onTrimCommit={handleTimelineTrimCommit}
-              onTrimClip={handleTimelineClipTrim}
-              onTrimStart={handleTimelineTrimStart}
-              onTogglePlayback={handleToggleTimelinePlayback}
-              onToggleTrackMute={handleToggleTrackMute}
-              onUndo={handleUndoTimeline}
-            />
+            {selectedTimelineClip ? (
+              <PropertiesPanel
+                canvas={canvas}
+                clip={selectedTimelineClip}
+                media={
+                  editorState.mediaItems.find((item) => item.id === selectedTimelineClip.mediaId) ??
+                  null
+                }
+                onClipChange={handleClipChange}
+                onClipEditStart={handleClipEditStart}
+                onClipEditEnd={() => dispatch({ type: 'commit-timeline-trim' })}
+              />
+            ) : null}
           </div>
+          <PanelResizer
+            orientation="horizontal"
+            label="Đổi chiều cao dòng thời gian"
+            value={layout.timelineHeight}
+            range={timelineHeightRange}
+            direction={-1}
+            onChange={editorLayout.setTimelineHeight}
+          />
+          <EditorTimeline
+            tracks={timelineTracks}
+            mediaItems={editorState.mediaItems}
+            selectedClipId={selectedClipId}
+            filmstripManager={filmstripFrameManager}
+            currentTimelineTime={safeTimelineTime}
+            fitRequestVersion={timelineFitRequestVersion}
+            canCutAtPlayhead={timelineCutPosition !== null}
+            canPlay={hasTimelineClips && !isTrimTransactionActive}
+            canDeleteSelectedClip={selectedTimelineClip !== null && !isTrimTransactionActive}
+            isPlaying={isPlaying}
+            onDeleteLeft={() => handleRemoveClipSide('left')}
+            onDeleteRight={() => handleRemoveClipSide('right')}
+            onDeleteSelectedClip={handleDeleteSelectedClip}
+            onDropMedia={handleDropMedia}
+            onMoveClip={handleMoveClip}
+            onSeek={handleTimelineSeek}
+            onScrubStart={handleTimelineScrubStart}
+            onScrubMove={handleTimelineScrubMove}
+            onScrubEnd={handleTimelineScrubEnd}
+            onScrubCancel={handleTimelineScrubCancel}
+            onSelectClip={handleTimelineClipSelect}
+            onClearSelection={handleClearSelection}
+            onSplitAtPlayhead={handleSplitAtPlayhead}
+            onTrimCancel={handleTimelineTrimCancel}
+            onTrimCommit={handleTimelineTrimCommit}
+            onTrimClip={handleTimelineClipTrim}
+            onTrimStart={handleTimelineTrimStart}
+            onTogglePlayback={handleToggleTimelinePlayback}
+            onToggleTrackMute={handleToggleTrackMute}
+          />
         </div>
 
         <DragOverlay adjustScale={false}>
