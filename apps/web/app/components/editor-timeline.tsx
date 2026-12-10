@@ -3,10 +3,10 @@ import { Button, Slider, Tooltip } from 'antd';
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
+  Maximize,
   Pause,
   Play,
   Plus,
-  Scan,
   Scissors,
   Trash2,
   Volume2,
@@ -61,13 +61,19 @@ import {
   type TimelineTrack,
 } from '../lib/timeline-tracks';
 
+// Mức zoom áp dụng khi mở dự án: null là vừa khung; version tăng mỗi lần mở để áp lại.
+export interface TimelineZoomRequest {
+  version: number;
+  pixelsPerSecond: number | null;
+}
+
 interface EditorTimelineProps {
   tracks: TimelineTrack[];
   mediaItems: LocalMediaItem[];
   selectedClipId: string | null;
   filmstripManager: FilmstripFrameManager;
   currentTimelineTime: number;
-  fitRequestVersion: number;
+  zoomRequest: TimelineZoomRequest;
   canCutAtPlayhead: boolean;
   canPlay: boolean;
   canDeleteSelectedClip: boolean;
@@ -96,6 +102,8 @@ interface EditorTimelineProps {
   onTrimStart: (clip: TimelineClip) => void;
   onTogglePlayback: () => void;
   onToggleTrackMute: (trackId: string) => void;
+  onToggleFullscreen: () => void;
+  onZoomChange: (pixelsPerSecond: number) => void;
 }
 
 interface TimelineDragSession {
@@ -180,7 +188,7 @@ export function EditorTimeline({
   selectedClipId,
   filmstripManager,
   currentTimelineTime,
-  fitRequestVersion,
+  zoomRequest,
   canCutAtPlayhead,
   canPlay,
   canDeleteSelectedClip,
@@ -204,12 +212,14 @@ export function EditorTimeline({
   onTrimStart,
   onTogglePlayback,
   onToggleTrackMute,
+  onToggleFullscreen,
+  onZoomChange,
 }: EditorTimelineProps) {
   const [dropPreview, setDropPreview] = useState<TimelineDropPreview | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const [availableWidth, setAvailableWidth] = useState(0);
   const [zoomPixelsPerSecond, setZoomPixelsPerSecond] = useState<number | null>(null);
-  const [appliedFitRequestVersion, setAppliedFitRequestVersion] = useState(fitRequestVersion);
+  const [appliedZoomRequestVersion, setAppliedZoomRequestVersion] = useState(zoomRequest.version);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
   const trackHeadersRef = useRef<HTMLDivElement>(null);
@@ -235,13 +245,13 @@ export function EditorTimeline({
   );
   const zoomRange = getTimelineZoomRange(fitPixelsPerSecond);
 
-  // Mỗi lần thả media mới thì thu timeline về vừa khung để thấy trọn từ đầu đến cuối.
-  if (appliedFitRequestVersion !== fitRequestVersion) {
-    setAppliedFitRequestVersion(fitRequestVersion);
-    setZoomPixelsPerSecond(availableWidth > 0 ? fitPixelsPerSecond : null);
+  // Mở dự án thì áp mức zoom đã nhớ (hoặc vừa khung); thả/cắt/xóa clip giữ nguyên mức người dùng chọn.
+  if (appliedZoomRequestVersion !== zoomRequest.version) {
+    setAppliedZoomRequestVersion(zoomRequest.version);
+    setZoomPixelsPerSecond(zoomRequest.pixelsPerSecond);
   }
 
-  // Giữ nguyên mức zoom khi cắt/xóa để clip không co giãn dưới tay người dùng.
+  // Không kẹp lúc vẽ: khoảng zoom đổi theo độ dài timeline, kẹp ở đây làm clip co giãn khi đang cắt mép.
   const pixelsPerSecond = hasClips
     ? (zoomPixelsPerSecond ?? fitPixelsPerSecond)
     : fitPixelsPerSecond;
@@ -290,7 +300,7 @@ export function EditorTimeline({
     if (scrollAreaRef.current) {
       scrollAreaRef.current.scrollLeft = 0;
     }
-  }, [fitRequestVersion]);
+  }, [zoomRequest.version]);
 
   useEffect(() => {
     const scrollArea = scrollAreaRef.current;
@@ -341,14 +351,7 @@ export function EditorTimeline({
       anchorViewportX: resolvedAnchorClientX - viewportRectangle.left,
     };
     setZoomPixelsPerSecond(nextPixelsPerSecond);
-  };
-
-  const handleZoomToFit = () => {
-    setZoomPixelsPerSecond(fitPixelsPerSecond);
-
-    if (scrollAreaRef.current) {
-      scrollAreaRef.current.scrollLeft = 0;
-    }
+    onZoomChange(nextPixelsPerSecond);
   };
 
   const handleZoomWheel = useEffectEvent((event: WheelEvent) => {
@@ -598,8 +601,8 @@ export function EditorTimeline({
         </div>
 
         <div className="timeline-zoom-group">
-          <TimelineToolButton label="Vừa khung" disabled={!hasClips} onClick={handleZoomToFit}>
-            <Scan size={16} />
+          <TimelineToolButton label="Toàn màn hình" disabled={false} onClick={onToggleFullscreen}>
+            <Maximize size={16} />
           </TimelineToolButton>
           <TimelineToolButton
             label="Thu nhỏ"

@@ -752,7 +752,7 @@ video:focus-visible,
   min-height: 0;
   flex: 1 1 auto;
   /* Chừa dải trên cho nút tỉ lệ khung để nút không đè lên khung hình khi vùng xem trước hẹp. */
-  padding: 56px 16px 16px;
+  padding: 76px 16px 16px;
 }
 
 .preview-overlay-start {
@@ -762,10 +762,103 @@ video:focus-visible,
   left: 12px;
 }
 
+/* Nút vuông icon trên, chữ dưới như CapCut web. */
 .canvas-ratio-button.ant-btn {
-  border-color: transparent;
+  display: flex;
+  width: 60px;
+  height: 56px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 4px;
   background: var(--surface-control);
   color: var(--text-secondary);
+}
+
+.canvas-ratio-button-label {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.66rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ratio-shape-box {
+  display: inline-grid;
+  width: 22px;
+  height: 18px;
+  flex: 0 0 auto;
+  place-items: center;
+}
+
+.ratio-shape {
+  display: block;
+  min-width: 4px;
+  min-height: 4px;
+  border: 1.5px solid currentcolor;
+  border-radius: 3px;
+}
+
+.ratio-shape-original {
+  border-style: dashed;
+}
+
+.canvas-ratio-dropdown .ant-dropdown-menu {
+  min-width: 270px;
+  padding: 8px;
+}
+
+.canvas-ratio-dropdown .ant-dropdown-menu-item {
+  padding-block: 8px;
+}
+
+.canvas-ratio-dropdown .ant-dropdown-menu-item .ratio-shape-box {
+  color: var(--text-secondary);
+}
+
+.ratio-menu-label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.3;
+}
+
+.ratio-menu-label strong {
+  font-weight: 600;
+}
+
+.ratio-menu-label span {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ratio-menu-check {
+  color: var(--accent);
+}
+
+/* Toàn màn hình: chỉ khung xem trước trên nền đen, nút thoát ở góc. */
+.preview-stage:fullscreen {
+  background: #000000;
+}
+
+.preview-fullscreen-exit.ant-btn {
+  position: absolute;
+  z-index: 70;
+  top: 16px;
+  right: 16px;
+  display: none;
+  background: rgb(0 0 0 / 55%);
+  color: #ffffff;
+}
+
+.preview-stage:fullscreen .preview-fullscreen-exit.ant-btn {
+  display: inline-flex;
 }
 
 .preview-stage {

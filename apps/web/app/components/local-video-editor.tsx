@@ -12,6 +12,7 @@ import { Button, Tooltip } from 'antd';
 import {
   Clapperboard,
   LoaderCircle,
+  Minimize2,
   MonitorPlay,
   Music,
   Redo2,
@@ -24,7 +25,7 @@ import type { ChangeEvent, CSSProperties, RefObject } from 'react';
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
 import { CanvasRatioMenu } from './canvas-ratio-menu';
 import { EditorDragOverlay } from './editor-drag-overlay';
-import { EditorTimeline } from './editor-timeline';
+import { EditorTimeline, type TimelineZoomRequest } from './editor-timeline';
 import { ExportMenu } from './export-menu';
 import { MediaLibrary } from './media-library';
 import { PanelResizer } from './panel-resizer';
@@ -58,8 +59,9 @@ import {
   readLocalVideoMetadata,
   type LocalMediaItem,
 } from '../lib/local-media';
-import { defaultProjectCanvas, fitCanvasInto } from '../lib/canvas';
+import { defaultProjectCanvas, fitCanvasInto, getOriginalCanvas } from '../lib/canvas';
 import { libraryWidthRange, timelineHeightRange } from '../lib/editor-layout';
+import { readTimelineZoom, writeTimelineZoom } from '../lib/timeline-zoom-storage';
 import {
   clampTimelineTime,
   getTimelinePositionAtTime,
@@ -204,6 +206,7 @@ interface PreviewSelectionTarget {
 interface PreviewWorkspaceProps {
   activePlayerIndex: PreviewPlayerIndex;
   canvas: ProjectCanvas;
+  originalCanvas: ProjectCanvas | null;
   firstPlayerRef: RefObject<HTMLVideoElement | null>;
   isPlaying: boolean;
   isTimelineGap: boolean;
@@ -213,6 +216,7 @@ interface PreviewWorkspaceProps {
   playbackError: string | null;
   secondPlayerRef: RefObject<HTMLVideoElement | null>;
   selection: PreviewSelectionTarget | null;
+  stageRef: RefObject<HTMLDivElement | null>;
   target: LocalVideoPreviewTarget | null;
   timelineTime: number;
   tracks: TimelineTrack[];
@@ -594,6 +598,7 @@ function ToolRail({
 function PreviewWorkspace({
   activePlayerIndex,
   canvas,
+  originalCanvas,
   firstPlayerRef,
   isPlaying,
   isTimelineGap,
@@ -603,6 +608,7 @@ function PreviewWorkspace({
   playbackError,
   secondPlayerRef,
   selection,
+  stageRef,
   target,
   timelineTime,
   tracks,
@@ -654,10 +660,20 @@ function PreviewWorkspace({
   return (
     <section className="preview-workspace" aria-label="Khu vực xem trước">
       <div className="preview-overlay-start">
-        <CanvasRatioMenu canvas={canvas} onChange={onCanvasChange} />
+        <CanvasRatioMenu
+          canvas={canvas}
+          originalCanvas={originalCanvas}
+          onChange={onCanvasChange}
+        />
       </div>
 
-      <div ref={setStageElement} className="preview-stage">
+      <div
+        ref={(element) => {
+          setStageElement(element);
+          stageRef.current = element;
+        }}
+        className="preview-stage"
+      >
         {/* Bấm vào chỗ trống trong khung (khung chọn tự chặn sự kiện) thì bỏ chọn clip như CapCut. */}
         <div
           className={`preview-canvas${isTimelineMode ? ' preview-canvas-timeline' : ''}`}
@@ -729,6 +745,14 @@ function PreviewWorkspace({
             Đang tải video…
           </div>
         ) : null}
+        <Button
+          className="preview-fullscreen-exit"
+          type="text"
+          icon={<Minimize2 size={18} />}
+          aria-label="Thoát toàn màn hình"
+          title="Thoát toàn màn hình (Esc)"
+          onClick={() => void document.exitFullscreen()}
+        />
         {!media && !isTimelineGap ? (
           <div className="preview-empty">
             <span className="preview-empty-icon" aria-hidden="true">
@@ -761,7 +785,10 @@ export function LocalVideoEditor() {
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [previewControlMode, setPreviewControlMode] = useState<PreviewControlMode>('library');
   const [previewRequestVersion, setPreviewRequestVersion] = useState(0);
-  const [timelineFitRequestVersion, setTimelineFitRequestVersion] = useState(0);
+  const [timelineZoomRequest, setTimelineZoomRequest] = useState<TimelineZoomRequest>({
+    version: 0,
+    pixelsPerSecond: null,
+  });
   const [canvas, setCanvas] = useState<ProjectCanvas>(defaultProjectCanvas);
   const [leftPanel, setLeftPanel] = useState<LeftPanel>('media');
   const editorLayout = useEditorLayout();
@@ -773,6 +800,7 @@ export function LocalVideoEditor() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const firstPreviewPlayerRef = useRef<HTMLVideoElement>(null);
   const secondPreviewPlayerRef = useRef<HTMLVideoElement>(null);
+  const previewStageRef = useRef<HTMLDivElement>(null);
   const previewPlayerRefs = useMemo(
     () => [firstPreviewPlayerRef, secondPreviewPlayerRef] as const,
     [],
@@ -1242,7 +1270,6 @@ export function LocalVideoEditor() {
     }
 
     dispatch({ type: 'add-timeline-clip', clip, target, newTrackId: crypto.randomUUID() });
-    setTimelineFitRequestVersion((version) => version + 1);
     showTimelineEdit();
   };
 
@@ -1426,13 +1453,28 @@ export function LocalVideoEditor() {
     tracks: timelineTracks,
     canvas,
     mediaItems: editorState.mediaItems,
-    onProjectLoaded: (tracks, loadedCanvas) => {
+    onProjectLoaded: (tracks, loadedCanvas, projectId) => {
       dispatch({ type: 'load-timeline', tracks });
       setCanvas(loadedCanvas);
       setCurrentTimelineTime(0);
-      setTimelineFitRequestVersion((version) => version + 1);
+      setTimelineZoomRequest((request) => ({
+        version: request.version + 1,
+        pixelsPerSecond: readTimelineZoom(projectId),
+      }));
     },
   });
+
+  // Toàn màn hình cả khung xem trước (video chính, lớp phủ, chữ) chứ không riêng thẻ video.
+  const handleToggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+
+    previewStageRef.current?.requestFullscreen().catch(() => {
+      setPlaybackError('Trình duyệt không cho phép xem toàn màn hình.');
+    });
+  };
 
   const handleToggleTimelinePlayback = () => {
     if (isPlaying) {
@@ -1695,6 +1737,13 @@ export function LocalVideoEditor() {
     };
   }, []);
 
+  const firstMainClip = timelineTracks[0]?.clips.reduce<TimelineClip | null>(
+    (first, clip) => (first === null || clip.start < first.start ? clip : first),
+    null,
+  );
+  const originalCanvas = getOriginalCanvas(
+    editorState.mediaItems.find((item) => item.id === firstMainClip?.mediaId) ?? null,
+  );
   const usedMediaIds = new Set(getAllTimelineClips(timelineTracks).map((clip) => clip.mediaId));
   const shellStyle = {
     '--library-width': layout.isLibraryCollapsed ? '0px' : `${layout.libraryWidth}px`,
@@ -1803,6 +1852,7 @@ export function LocalVideoEditor() {
             <PreviewWorkspace
               activePlayerIndex={activePlayerIndex}
               canvas={canvas}
+              originalCanvas={originalCanvas}
               firstPlayerRef={firstPreviewPlayerRef}
               isPlaying={isPlaying}
               isTimelineGap={isTimelineGap}
@@ -1812,10 +1862,15 @@ export function LocalVideoEditor() {
               playbackError={playbackError}
               secondPlayerRef={secondPreviewPlayerRef}
               selection={previewSelection}
+              stageRef={previewStageRef}
               target={previewTarget}
               timelineTime={safeTimelineTime}
               tracks={timelineTracks}
-              onCanvasChange={setCanvas}
+              onCanvasChange={(nextCanvas) => {
+                // Khung tỉ lệ chỉ vẽ khi xem theo dòng thời gian; đổi tỉ lệ thì chuyển sang để thấy ngay.
+                setCanvas(nextCanvas);
+                showTimelineEdit();
+              }}
               onTransformStart={handlePreviewTransformStart}
               onTransformChange={handlePreviewTransformChange}
               onTransformEnd={handlePreviewTransformEnd}
@@ -1850,7 +1905,7 @@ export function LocalVideoEditor() {
             selectedClipId={selectedClipId}
             filmstripManager={filmstripFrameManager}
             currentTimelineTime={safeTimelineTime}
-            fitRequestVersion={timelineFitRequestVersion}
+            zoomRequest={timelineZoomRequest}
             canCutAtPlayhead={timelineCutPosition !== null}
             canPlay={hasTimelineClips && !isTrimTransactionActive}
             canDeleteSelectedClip={selectedTimelineClip !== null && !isTrimTransactionActive}
@@ -1874,6 +1929,12 @@ export function LocalVideoEditor() {
             onTrimStart={handleTimelineTrimStart}
             onTogglePlayback={handleToggleTimelinePlayback}
             onToggleTrackMute={handleToggleTrackMute}
+            onToggleFullscreen={handleToggleFullscreen}
+            onZoomChange={(pixelsPerSecond) => {
+              if (projectPersistence.projectId) {
+                writeTimelineZoom(projectPersistence.projectId, pixelsPerSecond);
+              }
+            }}
           />
         </div>
 

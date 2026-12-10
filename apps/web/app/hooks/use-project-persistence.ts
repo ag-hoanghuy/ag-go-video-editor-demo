@@ -27,7 +27,7 @@ interface UseProjectPersistenceOptions {
   tracks: readonly TimelineTrack[];
   canvas: ProjectCanvas;
   mediaItems: readonly LocalMediaItem[];
-  onProjectLoaded: (tracks: TimelineTrack[], canvas: ProjectCanvas) => void;
+  onProjectLoaded: (tracks: TimelineTrack[], canvas: ProjectCanvas, projectId: string) => void;
 }
 
 const projectQueryParameter = 'project';
@@ -115,7 +115,7 @@ export function useProjectPersistence({
     setSavedAt(new Date(loaded.updatedAt));
     setPhase('idle');
     const opened = fromProjectTimeline(loaded.timeline);
-    onProjectLoaded(opened.tracks, opened.canvas);
+    onProjectLoaded(opened.tracks, opened.canvas, loaded.id);
   });
 
   const showUnavailable = useEffectEvent((error: unknown) => {
