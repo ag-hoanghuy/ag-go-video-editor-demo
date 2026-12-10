@@ -773,12 +773,12 @@ video:focus-visible,
   flex-direction: column;
   gap: 4px;
   padding: 6px 4px;
-  background: #000000;
+  background: #2a2b30;
   color: var(--text-secondary);
 }
 
 .canvas-ratio-button.ant-btn:not(:disabled):hover {
-  background: #000000;
+  background: #2a2b30;
   color: var(--text-primary);
 }
 
@@ -1560,7 +1560,7 @@ video:focus-visible,
   transform: translateX(-50%);
   border: 0;
   background: transparent;
-  cursor: ew-resize;
+  cursor: col-resize;
   pointer-events: auto;
   touch-action: none;
 }
@@ -1601,7 +1601,7 @@ video:focus-visible,
   width: 1px;
   background: #ffffff;
   box-shadow: 0 0 2px rgb(0 0 0 / 60%);
-  cursor: ew-resize;
+  cursor: col-resize;
   pointer-events: auto;
   touch-action: none;
 }
@@ -1621,11 +1621,11 @@ video:focus-visible,
 }
 
 .timeline-playhead-scrubbing .timeline-playhead-line {
-  cursor: ew-resize;
+  cursor: col-resize;
 }
 
 .timeline-playhead-scrubbing .timeline-playhead-handle {
-  cursor: grabbing;
+  cursor: col-resize;
 }
 
 .empty-video-track {
