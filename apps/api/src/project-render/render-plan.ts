@@ -3,9 +3,9 @@ import type {
   ProjectClipTransform,
   ProjectTextStyle,
   ProjectTimeline,
-  ProjectTimelineClip,
 } from '@ag-go-video-editor/shared';
 import type { AssetEntity } from '../assets/entities/asset.entity';
+import { getClipAudioSettings, type ClipAudioSettings } from '../project-export/clip-audio';
 
 export class RenderPlanError extends Error {
   constructor(message: string) {
@@ -16,12 +16,7 @@ export class RenderPlanError extends Error {
 
 export type RenderSourceAsset = Pick<AssetEntity, 'id' | 'kind'>;
 
-// Âm lượng 0..1 và fade (giây, tối đa nửa độ dài clip) của clip có tiếng.
-export interface RenderAudioSettings {
-  volume: number;
-  fadeIn: number;
-  fadeOut: number;
-}
+export type RenderAudioSettings = ClipAudioSettings;
 
 export interface RenderMediaLayer {
   type: 'media';
@@ -71,17 +66,6 @@ const identityTransform: ProjectClipTransform = { scale: 1, x: 0, y: 0 };
 // Clip ngắn hơn một khung hình không hiện được nên bỏ qua.
 const minimumLayerDuration = 1 / renderFps;
 
-// Web đã giới hạn khi chỉnh; kẹp lại vì clip có thể bị cắt ngắn sau khi đặt fade.
-function toAudioSettings(clip: ProjectTimelineClip, duration: number): RenderAudioSettings {
-  const clampFade = (value: number | undefined) => Math.min(Math.max(0, value ?? 0), duration / 2);
-
-  return {
-    volume: Math.min(Math.max(0, clip.volume ?? 1), 1),
-    fadeIn: clampFade(clip.fadeIn),
-    fadeOut: clampFade(clip.fadeOut),
-  };
-}
-
 /*
  * Thu khung về cạnh ngắn tối đa maxShortSide (không phóng to), làm tròn số chẵn cho yuv420p.
  * Vị trí, cỡ lớp và cỡ chữ đều tính theo khung nên tự co theo.
@@ -127,7 +111,7 @@ export function toRenderPlan(
       }
 
       assetIds.add(asset.id);
-      const audio = toAudioSettings(clip, duration);
+      const audio = getClipAudioSettings(clip, duration);
 
       if (asset.kind === 'audio') {
         layers.push({

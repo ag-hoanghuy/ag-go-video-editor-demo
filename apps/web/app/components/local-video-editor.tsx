@@ -70,7 +70,6 @@ import {
   type TimelineClipTransform,
   type TimelineTrimEdge,
 } from '../lib/timeline';
-import { hasCustomClipAudio } from '../lib/timeline-audio';
 import {
   getClipTransform,
   getLayerTransformStyle,
@@ -88,7 +87,6 @@ import {
   getMainTrackPlaybackSegments,
   getTimelineCutTarget,
   getTimelineTracksDuration,
-  isAudioTimelineTrack,
   moveTimelineClip,
   removeTimelineClipSide,
   splitTimelineTrackClip,
@@ -1385,11 +1383,6 @@ export function LocalVideoEditor() {
     [timelineTracks],
   );
   const hasTimelineClips = getAllTimelineClips(timelineTracks).length > 0;
-  const hasAudioEdits = timelineTracks.some(
-    (track) =>
-      (isAudioTimelineTrack(track) && track.clips.length > 0) ||
-      track.clips.some(hasCustomClipAudio),
-  );
   const timelineDuration = getTimelineTracksDuration(timelineTracks);
   const safeTimelineTime = clampTimelineTime(currentTimelineTime, timelineDuration);
   const mediaDurations = useMemo(
@@ -1864,7 +1857,6 @@ export function LocalVideoEditor() {
               <ExportMenu
                 projectId={projectPersistence.projectId}
                 hasClips={hasTimelineClips}
-                hasAudioEdits={hasAudioEdits}
                 canvas={canvas}
                 durationSeconds={timelineDuration}
                 onSave={projectPersistence.saveNow}

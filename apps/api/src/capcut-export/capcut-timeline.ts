@@ -4,6 +4,7 @@ import type {
   ProjectTimelineClip,
 } from '@ag-go-video-editor/shared';
 import type { AssetEntity } from '../assets/entities/asset.entity';
+import { getClipAudioSettings } from '../project-export/clip-audio';
 import { toExportMediaFile, toExportProjectName } from '../project-export/export-names';
 import {
   CapcutExportError,
@@ -30,9 +31,17 @@ const defaultCanvas: ProjectCanvas = { width: 1920, height: 1080 };
 const toMs = (seconds: number): number => Math.round(seconds * 1000);
 
 function toTimelineAsset(asset: CapcutSourceAsset): TimelineAsset {
-  // Máy chủ chỉ cho clip âm thanh nằm trên track âm thanh, và track đó đã được bỏ qua.
   if (asset.kind === 'audio') {
-    throw new CapcutExportError(`Tệp âm thanh "${asset.filename}" nằm sai track.`);
+    if (!asset.durationSeconds) {
+      throw new CapcutExportError(`Tệp "${asset.filename}" chưa có thông tin thời lượng.`);
+    }
+
+    return {
+      id: asset.id,
+      type: 'audio',
+      file: toExportMediaFile(asset),
+      durationMs: asset.durationSeconds * 1000,
+    };
   }
 
   if (!asset.width || !asset.height || (asset.kind === 'video' && !asset.durationSeconds)) {
@@ -76,6 +85,21 @@ function toClipTiming(
   return durationMs > 0 ? { startMs, durationMs, sourceStartMs } : null;
 }
 
+// Track tắt tiếng giữ clip nhưng âm lượng 0 (CapCut hiện -∞ dB) để người dùng bật lại được.
+function toClipAudio(
+  clip: ProjectTimelineClip,
+  durationMs: number,
+  muted: boolean,
+): Pick<MediaClip, 'volume' | 'fadeInMs' | 'fadeOutMs'> {
+  const { volume, fadeIn, fadeOut } = getClipAudioSettings(clip, durationMs / 1000);
+
+  return {
+    volume: muted ? 0 : volume,
+    ...(fadeIn > 0 ? { fadeInMs: toMs(fadeIn) } : {}),
+    ...(fadeOut > 0 ? { fadeOutMs: toMs(fadeOut) } : {}),
+  };
+}
+
 export function toCapcutTimeline(
   project: CapcutSourceProject,
   assets: ReadonlyMap<string, CapcutSourceAsset>,
@@ -98,8 +122,34 @@ export function toCapcutTimeline(
   };
 
   // Mỗi track của dự án tách thành track media và track chữ vì CapCut không trộn hai loại.
-  // Track âm thanh chưa xuất sang CapCut (làm ở G2b); web cảnh báo trước khi tải gói.
-  for (const track of project.timeline.tracks.filter((item) => item.kind !== 'audio')) {
+  for (const track of project.timeline.tracks) {
+    if (track.kind === 'audio') {
+      const audioClips: MediaClip[] = [];
+      let audioEndMs = 0;
+
+      for (const clip of [...track.clips].sort((left, right) => left.start - right.start)) {
+        const asset = useAsset(clip.assetId);
+        const timing = toClipTiming(clip, audioEndMs, asset.durationMs ?? 0);
+
+        if (timing) {
+          audioClips.push({
+            assetId: asset.id,
+            startMs: timing.startMs,
+            durationMs: timing.durationMs,
+            sourceStartMs: timing.sourceStartMs,
+            ...toClipAudio(clip, timing.durationMs, track.muted),
+          });
+          audioEndMs = timing.startMs + timing.durationMs;
+        }
+      }
+
+      if (audioClips.length > 0) {
+        tracks.push({ kind: 'audio', clips: audioClips });
+      }
+
+      continue;
+    }
+
     const mediaClips: MediaClip[] = [];
     const textClips: TextClip[] = [];
     let mediaEndMs = 0;
@@ -142,7 +192,10 @@ export function toCapcutTimeline(
         startMs: timing.startMs,
         durationMs: timing.durationMs,
         ...(asset.type === 'video'
-          ? { sourceStartMs: timing.sourceStartMs, volume: track.muted ? 0 : 1 }
+          ? {
+              sourceStartMs: timing.sourceStartMs,
+              ...toClipAudio(clip, timing.durationMs, track.muted),
+            }
           : {}),
         layout: {
           scale: clip.transform?.scale ?? 1,

@@ -43,8 +43,8 @@ export function validateTimeline(timeline: Timeline): void {
   for (const asset of timeline.assets) {
     if (typeof asset.id !== 'string' || asset.id === '') fail('Mỗi asset cần id');
     if (assets.has(asset.id)) fail(`Trùng asset id "${asset.id}"`);
-    if (asset.type !== 'video' && asset.type !== 'image')
-      fail(`Asset "${asset.id}": type phải là video hoặc image`);
+    if (asset.type !== 'video' && asset.type !== 'image' && asset.type !== 'audio')
+      fail(`Asset "${asset.id}": type phải là video, image hoặc audio`);
     if (typeof asset.file !== 'string' || asset.file === '')
       fail(`Asset "${asset.id}": thiếu file`);
     if (
@@ -63,19 +63,19 @@ export function validateTimeline(timeline: Timeline): void {
     }
     if (basenames.has(base)) fail(`Trùng tên file media "${base}"`);
     basenames.add(base);
-    if (!isPositiveInt(asset.width) || !isPositiveInt(asset.height)) {
+    if (asset.type !== 'audio' && (!isPositiveInt(asset.width) || !isPositiveInt(asset.height))) {
       fail(`Asset "${asset.id}": width và height phải là số nguyên dương`);
     }
-    if (asset.type === 'video' && !isPositive(asset.durationMs)) {
-      fail(`Asset "${asset.id}": video cần durationMs > 0`);
+    if (asset.type !== 'image' && !isPositive(asset.durationMs)) {
+      fail(`Asset "${asset.id}": ${asset.type} cần durationMs > 0`);
     }
     assets.set(asset.id, asset);
   }
 
   timeline.tracks.forEach((track, index) => {
     const label = `Track ${index + 1}`;
-    if (track.kind !== 'media' && track.kind !== 'text')
-      fail(`${label}: kind phải là media hoặc text`);
+    if (track.kind !== 'media' && track.kind !== 'text' && track.kind !== 'audio')
+      fail(`${label}: kind phải là media, text hoặc audio`);
     if (!Array.isArray(track.clips)) fail(`${label}: clips phải là mảng`);
     const ranges: Array<[number, number]> = [];
     track.clips.forEach((clip, clipIndex) => {
@@ -92,13 +92,29 @@ export function validateTimeline(timeline: Timeline): void {
         }
         return;
       }
-      const mediaClip = clip as { assetId?: string; sourceStartMs?: number };
+      const mediaClip = clip as {
+        assetId?: string;
+        sourceStartMs?: number;
+        fadeInMs?: number;
+        fadeOutMs?: number;
+      };
       const asset = mediaClip.assetId === undefined ? undefined : assets.get(mediaClip.assetId);
       if (!asset) fail(`${clipLabel}: assetId "${mediaClip.assetId}" không có trong assets`);
+      if ((asset.type === 'audio') !== (track.kind === 'audio')) {
+        fail(`${clipLabel}: track audio chỉ chứa asset audio và ngược lại`);
+      }
       if (asset.type === 'image' && mediaClip.sourceStartMs !== undefined) {
         fail(`${clipLabel}: ảnh không có sourceStartMs`);
       }
-      if (asset.type === 'video') {
+      const fadeInMs = mediaClip.fadeInMs ?? 0;
+      const fadeOutMs = mediaClip.fadeOutMs ?? 0;
+      if (!isNonNegative(fadeInMs) || !isNonNegative(fadeOutMs)) {
+        fail(`${clipLabel}: fade phải >= 0`);
+      }
+      if (fadeInMs + fadeOutMs > clip.durationMs) {
+        fail(`${clipLabel}: tổng fade in và fade out dài hơn clip`);
+      }
+      if (asset.type !== 'image') {
         const sourceStart = mediaClip.sourceStartMs ?? 0;
         if (!isNonNegative(sourceStart)) fail(`${clipLabel}: sourceStartMs phải >= 0`);
         if (sourceStart + clip.durationMs > (asset.durationMs as number)) {

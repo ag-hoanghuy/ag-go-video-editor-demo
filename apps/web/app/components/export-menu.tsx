@@ -22,34 +22,17 @@ const exportTargets: ProjectExportTarget[] = ['capcut', 'premiere'];
 export function ExportMenu({
   projectId,
   hasClips,
-  hasAudioEdits,
   canvas,
   durationSeconds,
   onSave,
 }: {
   projectId: string | null;
   hasClips: boolean;
-  // Có nhạc hoặc clip đã chỉnh âm lượng/fade: gói CapCut/Premiere chưa mang theo được.
-  hasAudioEdits: boolean;
   canvas: ProjectCanvas;
   durationSeconds: number;
   onSave: () => Promise<boolean>;
 }) {
-  const { message, modal } = App.useApp();
-
-  const confirmMissingAudio = (target: ProjectExportTarget) =>
-    new Promise<boolean>((resolve) => {
-      const label = projectExportLabels[target];
-
-      void modal.confirm({
-        title: `Xuất sang ${label} chưa kèm nhạc, âm lượng và fade`,
-        content: `Track âm thanh, âm lượng và fade của từng clip chưa được xuất sang ${label}. Video, ảnh, chữ và tiếng gốc của video vẫn được xuất như hiện tại.`,
-        okText: 'Vẫn xuất',
-        cancelText: 'Hủy',
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
-      });
-    });
+  const { message } = App.useApp();
   const [isPreparing, setIsPreparing] = useState(false);
   const [isVideoExportOpen, setIsVideoExportOpen] = useState(false);
 
@@ -74,11 +57,6 @@ export function ExportMenu({
       }
 
       const target = key as ProjectExportTarget;
-
-      if (hasAudioEdits && !(await confirmMissingAudio(target))) {
-        return;
-      }
-
       await checkProjectExport(projectId, target);
       startProjectDownload(projectId, target);
     } catch (error) {

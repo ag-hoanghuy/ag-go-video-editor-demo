@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  getClipAudioGain,
-  getClipAudioSettings,
-  getMaximumClipFade,
-  hasCustomClipAudio,
-} from './timeline-audio';
+import { getClipAudioGain, getClipAudioSettings, getMaximumClipFade } from './timeline-audio';
 
 // Clip dùng giây 10–30 của nguồn (dài 20 giây), âm lượng 80%, fade in 2 giây, fade out 4 giây.
 const clip = { trimStart: 10, trimEnd: 30, volume: 0.8, fadeIn: 2, fadeOut: 4 };
@@ -33,12 +28,5 @@ describe('âm lượng và fade của clip', () => {
     expect(
       getClipAudioSettings({ trimStart: 0, trimEnd: 6, volume: 1.5, fadeIn: 8, fadeOut: -1 }),
     ).toEqual({ volume: 1, fadeIn: 3, fadeOut: 0 });
-  });
-
-  it('nhận biết clip đã chỉnh tiếng khác mặc định', () => {
-    expect(hasCustomClipAudio({})).toBe(false);
-    expect(hasCustomClipAudio({ volume: 1, fadeIn: 0 })).toBe(false);
-    expect(hasCustomClipAudio({ volume: 0.5 })).toBe(true);
-    expect(hasCustomClipAudio({ fadeOut: 1 })).toBe(true);
   });
 });

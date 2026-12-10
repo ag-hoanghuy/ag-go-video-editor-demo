@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { PremiereSequence } from './premiere-sequence';
 import { buildPremiereXml } from './premiere-xml';
 
+const fullVolume = { volume: 1, fadeInFrames: 0, fadeOutFrames: 0 };
+
 const sequence: PremiereSequence = {
   name: 'Phim <thử> & "giới thiệu"',
   packageName: 'Phim_thu-5cbf2d54',
@@ -29,6 +31,7 @@ const sequence: PremiereSequence = {
   ],
   tracks: [
     {
+      kind: 'video',
       muted: false,
       items: [
         {
@@ -38,6 +41,7 @@ const sequence: PremiereSequence = {
           endFrame: 180,
           inFrame: 60,
           transform: { scale: 1, x: 0, y: 0 },
+          audio: fullVolume,
         },
         {
           type: 'media',
@@ -46,10 +50,12 @@ const sequence: PremiereSequence = {
           endFrame: 240,
           inFrame: 0,
           transform: { scale: 1, x: 0, y: 0 },
+          audio: fullVolume,
         },
       ],
     },
     {
+      kind: 'video',
       muted: true,
       items: [
         {
@@ -59,10 +65,12 @@ const sequence: PremiereSequence = {
           endFrame: 150,
           inFrame: 0,
           transform: { scale: 0.4, x: 0.5, y: 0.5 },
+          audio: fullVolume,
         },
       ],
     },
     {
+      kind: 'video',
       muted: false,
       items: [
         {
@@ -130,6 +138,7 @@ describe('buildPremiereXml', () => {
       ...sequence,
       tracks: [
         {
+          kind: 'video',
           muted: false,
           items: [
             {
@@ -158,5 +167,94 @@ describe('buildPremiereXml', () => {
 
     expect(silent).toContain('<audio><numOutputChannels>2</numOutputChannels></audio>');
     expect(silent).not.toContain('<link>');
+  });
+
+  describe('nhạc, âm lượng và fade', () => {
+    const withMusic = buildPremiereXml({
+      ...sequence,
+      media: [
+        ...sequence.media,
+        {
+          assetId: 'music',
+          file: 'nhac-99999999.mp3',
+          kind: 'audio',
+          width: 0,
+          height: 0,
+          durationFrames: 960,
+          audio: { channels: 1, sampleRate: 44100 },
+        },
+      ],
+      tracks: [
+        {
+          kind: 'video',
+          muted: false,
+          items: [
+            {
+              type: 'media',
+              assetId: 'main-asset',
+              startFrame: 0,
+              endFrame: 180,
+              inFrame: 60,
+              transform: { scale: 1, x: 0, y: 0 },
+              audio: { volume: 0.25, fadeInFrames: 30, fadeOutFrames: 0 },
+            },
+          ],
+        },
+        {
+          kind: 'audio',
+          muted: false,
+          items: [
+            {
+              type: 'media',
+              assetId: 'music',
+              startFrame: 30,
+              endFrame: 630,
+              inFrame: 120,
+              transform: { scale: 1, x: 0, y: 0 },
+              audio: { volume: 0.5, fadeInFrames: 60, fadeOutFrames: 90 },
+            },
+          ],
+        },
+        {
+          kind: 'audio',
+          muted: true,
+          items: [
+            {
+              type: 'media',
+              assetId: 'music',
+              startFrame: 700,
+              endFrame: 760,
+              inFrame: 0,
+              transform: { scale: 1, x: 0, y: 0 },
+              audio: { volume: 0.5, fadeInFrames: 30, fadeOutFrames: 0 },
+            },
+          ],
+        },
+      ],
+    });
+
+    it('tệp nhạc chỉ khai báo phần tiếng, khai báo đầy đủ một lần rồi tham chiếu', () => {
+      expect(withMusic).toContain(
+        '<file id="file-music"><name>nhac-99999999.mp3</name><pathurl>media/nhac-99999999.mp3</pathurl><rate><timebase>30</timebase><ntsc>FALSE</ntsc></rate><duration>960</duration><media><audio><samplecharacteristics><depth>16</depth><samplerate>44100</samplerate></samplecharacteristics><channelcount>1</channelcount></audio></media></file>',
+      );
+      expect(count(withMusic, '<file id="file-music"/>')).toBe(1);
+      expect(count(withMusic, '<track>')).toBe(4);
+      expect(withMusic).toContain('<duration>760</duration>');
+    });
+
+    it('Audio Levels mang âm lượng tuyến tính và keyframe fade theo khung hình nguồn', () => {
+      expect(withMusic).toContain(
+        '<valuemax>3.98109</valuemax><value>0.5</value><keyframe><when>120</when><value>0</value></keyframe><keyframe><when>180</when><value>0.5</value></keyframe><keyframe><when>630</when><value>0.5</value></keyframe><keyframe><when>720</when><value>0</value></keyframe>',
+      );
+      expect(withMusic).toContain(
+        '<value>0.25</value><keyframe><when>60</when><value>0</value></keyframe><keyframe><when>90</when><value>0.25</value></keyframe></parameter>',
+      );
+    });
+
+    it('track nhạc tắt tiếng hạ mức về 0, không kèm keyframe', () => {
+      expect(withMusic).toContain(
+        '<start>700</start><end>760</end><in>0</in><out>60</out><file id="file-music"/><sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack><filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype><mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax><value>0</value></parameter>',
+      );
+    });
   });
 });

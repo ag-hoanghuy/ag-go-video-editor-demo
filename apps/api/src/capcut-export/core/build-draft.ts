@@ -12,7 +12,7 @@ import {
   TEXT_RENDER_INDEX_BASE,
 } from './config';
 import { stringifyDraft } from './json';
-import { ClipLayout, MediaClip, TextClip, Timeline, TimelineAsset } from './types';
+import { ClipLayout, TextClip, Timeline, TimelineAsset } from './types';
 
 export interface BuildContext {
   draftId: string;
@@ -97,6 +97,57 @@ function emptyMaterials(): Record<string, unknown[]> {
 
 function speedMaterial(id: string) {
   return { id, type: 'speed', speed: 1, mode: 0, curve_speed: null };
+}
+
+// Cấu trúc theo dự án CapCut 9.9.0.4252 tự lưu khi chỉnh fade (đơn vị micro-giây).
+function audioFadeMaterial(id: string, fadeInMs: number, fadeOutMs: number) {
+  return {
+    id,
+    type: 'audio_fade',
+    fade_type: 0,
+    fade_in_duration: msToUs(fadeInMs),
+    fade_out_duration: msToUs(fadeOutMs),
+  };
+}
+
+/** Nhạc nhập từ máy: CapCut 9.9.0.4252 ghi type 'extract_music', category 'local'. */
+function audioMaterial(asset: TimelineAsset, id: string, musicId: string) {
+  return {
+    id,
+    local_material_id: id,
+    music_id: musicId,
+    name: mediaFileName(asset),
+    path: `${DRAFT_PATH_TOKEN}/${MEDIA_DIR}/${mediaFileName(asset)}`,
+    type: 'extract_music',
+    duration: msToUs(asset.durationMs as number),
+    category_id: '',
+    category_name: 'local',
+    check_flag: 1,
+    wave_points: [],
+    app_id: 0,
+    source_platform: 0,
+    copyright_limit_type: 'none',
+    effect_id: '',
+    formula_id: '',
+    intensifies_path: '',
+    query: '',
+    request_id: '',
+    resource_id: '',
+    search_id: '',
+    team_id: '',
+    text_id: '',
+    tone_category_id: '',
+    tone_category_name: '',
+    tone_effect_id: '',
+    tone_effect_name: '',
+    tone_speaker: '',
+    tone_type: '',
+    video_id: '',
+  };
+}
+
+function mediaDurationUs(asset: TimelineAsset): number {
+  return asset.type === 'image' ? PHOTO_DURATION_US : msToUs(asset.durationMs as number);
 }
 
 function videoMaterial(asset: TimelineAsset, id: string) {
@@ -217,11 +268,25 @@ export function buildDraftContent(
 ): string {
   // Gán lại các mảng sẽ ghi để có kiểu chắc chắn; khóa đã có nên thứ tự trong JSON không đổi.
   const videos: unknown[] = [];
+  const audios: unknown[] = [];
+  const audioFades: unknown[] = [];
   const speeds: unknown[] = [];
   const texts: unknown[] = [];
-  const materials = { ...emptyMaterials(), videos, speeds, texts };
+  const materials = {
+    ...emptyMaterials(),
+    audio_fades: audioFades,
+    audios,
+    videos,
+    speeds,
+    texts,
+  };
   for (const asset of timeline.assets) {
-    materials.videos.push(videoMaterial(asset, materialIdByAsset.get(asset.id) as string));
+    const materialId = materialIdByAsset.get(asset.id) as string;
+    if (asset.type === 'audio') {
+      materials.audios.push(audioMaterial(asset, materialId, ctx.newId()));
+    } else {
+      materials.videos.push(videoMaterial(asset, materialId));
+    }
   }
   const assetById = new Map(timeline.assets.map((asset) => [asset.id, asset]));
 
@@ -230,14 +295,14 @@ export function buildDraftContent(
   const tracks = timeline.tracks.map((track, index) => {
     const name = track.name ?? `Track ${String(index + 1).padStart(2, '0')}`;
     const segments: unknown[] = [];
-    if (track.kind === 'media') {
-      const renderIndex = mediaTrackIndex++;
-      for (const clip of track.clips as MediaClip[]) {
+    if (track.kind === 'media' || track.kind === 'audio') {
+      const renderIndex = track.kind === 'media' ? mediaTrackIndex++ : 0;
+      for (const clip of track.clips) {
         const asset = assetById.get(clip.assetId) as TimelineAsset;
         const speedId = ctx.newId();
         materials.speeds.push(speedMaterial(speedId));
         const durationUs = msToUs(clip.durationMs);
-        const sourceStart = asset.type === 'video' ? msToUs(clip.sourceStartMs ?? 0) : 0;
+        const sourceStart = asset.type === 'image' ? 0 : msToUs(clip.sourceStartMs ?? 0);
         const segment = segmentCommon(
           ctx.newId(),
           materialIdByAsset.get(asset.id) as string,
@@ -249,11 +314,38 @@ export function buildDraftContent(
           clip.layout ?? {},
           renderIndex,
         );
-        segments.push({
-          ...segment,
-          is_tone_modify: false,
-          hdr_settings: { intensity: 1, mode: 1, nits: 1000 },
-        });
+        const fadeInMs = clip.fadeInMs ?? 0;
+        const fadeOutMs = clip.fadeOutMs ?? 0;
+        if (fadeInMs > 0 || fadeOutMs > 0) {
+          const fade = audioFadeMaterial(ctx.newId(), fadeInMs, fadeOutMs);
+          materials.audio_fades.push(fade);
+          segment.extra_material_refs.push(fade.id);
+          /*
+           * Với clip video, CapCut 9.9.0.4252 còn chép fade vào material của chính clip đó và bỏ fade
+           * nếu thiếu (đã kiểm khi CapCut lưu lại). Material đang dùng chung theo tệp nên tách bản riêng.
+           */
+          if (asset.type === 'video') {
+            const materialId = ctx.newId();
+            materials.videos.push({ ...videoMaterial(asset, materialId), audio_fade: fade });
+            segment.material_id = materialId;
+          }
+        }
+        // Clip nhạc không có khung hình: CapCut tự lưu clip, uniform_scale, hdr_settings là null.
+        segments.push(
+          track.kind === 'audio'
+            ? {
+                ...segment,
+                clip: null,
+                uniform_scale: null,
+                is_tone_modify: false,
+                hdr_settings: null,
+              }
+            : {
+                ...segment,
+                is_tone_modify: false,
+                hdr_settings: { intensity: 1, mode: 1, nits: 1000 },
+              },
+        );
       }
     } else {
       const renderIndex = TEXT_RENDER_INDEX_BASE + textTrackIndex++;
@@ -279,7 +371,7 @@ export function buildDraftContent(
     }
     return {
       id: ctx.newId(),
-      type: track.kind === 'media' ? 'video' : 'text',
+      type: track.kind === 'media' ? 'video' : track.kind,
       name,
       attribute: 0,
       flag: 0,
@@ -370,19 +462,20 @@ export function buildDraftMeta(
   ctx: BuildContext,
   materialIdByAsset: Map<string, string>,
 ): string {
+  const metetypes = { video: 'video', image: 'photo', audio: 'music' } as const;
   const files = timeline.assets.map((asset) => ({
     id: materialIdByAsset.get(asset.id) as string,
-    metetype: asset.type === 'video' ? 'video' : 'photo',
+    metetype: metetypes[asset.type],
     file_Path: `./${MEDIA_DIR}/${mediaFileName(asset)}`,
     extra_info: mediaFileName(asset),
-    duration: asset.type === 'video' ? msToUs(asset.durationMs as number) : PHOTO_DURATION_US,
-    width: asset.width,
-    height: asset.height,
+    duration: mediaDurationUs(asset),
+    width: asset.width ?? 0,
+    height: asset.height ?? 0,
     create_time: ctx.nowUs,
     import_time: ctx.nowUs,
     roughcut_time_range: {
       start: 0,
-      duration: asset.type === 'video' ? msToUs(asset.durationMs as number) : PHOTO_DURATION_US,
+      duration: mediaDurationUs(asset),
     },
     sub_time_range: { start: 0, duration: -1 },
     type: 0,

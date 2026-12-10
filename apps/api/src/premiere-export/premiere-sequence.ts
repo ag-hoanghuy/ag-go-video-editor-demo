@@ -7,6 +7,7 @@ import type {
 } from '@ag-go-video-editor/shared';
 import type { AssetEntity } from '../assets/entities/asset.entity';
 import type { MediaAudioInfo } from '../ffmpeg/ffmpeg.service';
+import { getClipAudioSettings } from '../project-export/clip-audio';
 import { toExportMediaFile, toExportProjectName } from '../project-export/export-names';
 
 export class PremiereExportError extends Error {
@@ -24,11 +25,19 @@ export type PremiereSourceAsset = Pick<
 export interface PremiereMedia {
   assetId: string;
   file: string;
-  kind: 'video' | 'image';
+  kind: 'video' | 'image' | 'audio';
+  // Tệp âm thanh không có kích thước: ghi 0 và không khai báo phần hình.
   width: number;
   height: number;
   durationFrames: number;
   audio: MediaAudioInfo | null;
+}
+
+// Âm lượng tuyến tính 0..1 và độ dài fade (khung hình) của tiếng clip.
+export interface PremiereAudioLevels {
+  volume: number;
+  fadeInFrames: number;
+  fadeOutFrames: number;
 }
 
 export interface PremiereMediaItem {
@@ -38,6 +47,7 @@ export interface PremiereMediaItem {
   endFrame: number;
   inFrame: number;
   transform: ProjectClipTransform;
+  audio: PremiereAudioLevels;
 }
 
 export interface PremiereTextItem {
@@ -49,6 +59,8 @@ export interface PremiereTextItem {
 }
 
 export interface PremiereTrack {
+  // 'audio': track nhạc của dự án, thành track Audio riêng trong Premiere.
+  kind: 'video' | 'audio';
   muted: boolean;
   items: Array<PremiereMediaItem | PremiereTextItem>;
 }
@@ -74,13 +86,26 @@ const defaultCanvas: ProjectCanvas = { width: 1920, height: 1080 };
 // Ảnh không có thời lượng gốc; khai báo dài như CapCut (3 giờ) để clip ảnh dài bao nhiêu cũng nằm trong nguồn.
 const imageDurationFrames = 3 * 60 * 60 * premiereFps;
 const identityTransform: ProjectClipTransform = { scale: 1, x: 0, y: 0 };
+// Tệp âm thanh đã được kiểm có tiếng lúc tải lên; ffprobe lúc xuất lỗi thì vẫn khai báo stereo 48 kHz.
+const fallbackAudioInfo: MediaAudioInfo = { channels: 2, sampleRate: 48000 };
 
 const toFrames = (seconds: number): number => Math.round(seconds * premiereFps);
 
 function toPremiereMedia(asset: PremiereSourceAsset, audio: MediaAudioInfo | null): PremiereMedia {
-  // Máy chủ chỉ cho clip âm thanh nằm trên track âm thanh, và track đó đã được bỏ qua.
   if (asset.kind === 'audio') {
-    throw new PremiereExportError(`Tệp âm thanh "${asset.filename}" nằm sai track.`);
+    if (!asset.durationSeconds) {
+      throw new PremiereExportError(`Tệp "${asset.filename}" chưa có thông tin thời lượng.`);
+    }
+
+    return {
+      assetId: asset.id,
+      file: toExportMediaFile(asset),
+      kind: 'audio',
+      width: 0,
+      height: 0,
+      durationFrames: Math.floor(asset.durationSeconds * premiereFps),
+      audio: audio ?? fallbackAudioInfo,
+    };
   }
 
   if (!asset.width || !asset.height || (asset.kind === 'video' && !asset.durationSeconds)) {
@@ -148,10 +173,11 @@ export function toPremiereSequence(
     return item;
   };
 
-  // Mỗi track của dự án thành một track video Premiere theo đúng thứ tự lớp (track đầu nằm dưới cùng).
-  // Track âm thanh chưa xuất sang Premiere (làm ở G2b); web cảnh báo trước khi tải gói.
-  const visualTracks = project.timeline.tracks.filter((track) => track.kind !== 'audio');
-  const tracks = visualTracks.map((track): PremiereTrack => {
+  /*
+   * Mỗi track hình của dự án thành một track video Premiere theo đúng thứ tự lớp (track đầu nằm dưới
+   * cùng); mỗi track nhạc thành một track Audio riêng.
+   */
+  const tracks = project.timeline.tracks.map((track): PremiereTrack => {
     const items: PremiereTrack['items'] = [];
     let previousEndFrame = 0;
 
@@ -179,22 +205,26 @@ export function toPremiereSequence(
       const range = toFrameRange(
         clip,
         previousEndFrame,
-        item.kind === 'video' ? item.durationFrames : null,
+        item.kind === 'image' ? null : item.durationFrames,
       );
 
       if (range) {
+        const length = range.endFrame - range.startFrame;
+        const { volume, fadeIn, fadeOut } = getClipAudioSettings(clip, length / premiereFps);
+
         items.push({
           type: 'media',
           assetId: item.assetId,
           ...range,
-          inFrame: item.kind === 'video' ? range.inFrame : 0,
+          inFrame: item.kind === 'image' ? 0 : range.inFrame,
           transform,
+          audio: { volume, fadeInFrames: toFrames(fadeIn), fadeOutFrames: toFrames(fadeOut) },
         });
         previousEndFrame = range.endFrame;
       }
     }
 
-    return { muted: track.muted, items };
+    return { kind: track.kind === 'audio' ? 'audio' : 'video', muted: track.muted, items };
   });
 
   if (tracks.every((track) => track.items.length === 0)) {

@@ -20,7 +20,15 @@ const image: CapcutSourceAsset = {
   height: 600,
   durationSeconds: null,
 };
-const assets = new Map([video, image].map((asset) => [asset.id, asset]));
+const music: CapcutSourceAsset = {
+  id: '99999999-9999-4999-8999-999999999999',
+  kind: 'audio',
+  filename: 'Nhạc nền.mp3',
+  width: null,
+  height: null,
+  durationSeconds: 32,
+};
+const assets = new Map([video, image, music].map((asset) => [asset.id, asset]));
 
 function project(timeline: ProjectTimeline) {
   return { id: projectId, name: 'Dự án chưa đặt tên', timeline };
@@ -150,7 +158,7 @@ describe('toCapcutTimeline', () => {
     expect(() => validateTimeline(timeline)).not.toThrow();
   });
 
-  it('bỏ qua track âm thanh (chưa xuất sang CapCut), không đòi tệp nhạc trong thư viện', () => {
+  it('xuất track nhạc kèm âm lượng, fade; tiếng video cũng mang âm lượng/fade; track tắt tiếng về 0', () => {
     const timeline = toCapcutTimeline(
       project({
         tracks: [
@@ -158,7 +166,16 @@ describe('toCapcutTimeline', () => {
             id: 'main',
             muted: false,
             clips: [
-              { id: 'a', kind: 'image', assetId: image.id, start: 0, trimStart: 0, trimEnd: 5 },
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: video.id,
+                start: 0,
+                trimStart: 0,
+                trimEnd: 6,
+                volume: 0.3,
+                fadeIn: 1,
+              },
             ],
           },
           {
@@ -169,11 +186,29 @@ describe('toCapcutTimeline', () => {
               {
                 id: 'm',
                 kind: 'audio',
-                assetId: '99999999-9999-4999-8999-999999999999',
+                assetId: music.id,
+                start: 1,
+                trimStart: 4,
+                trimEnd: 24,
+                volume: 0.5,
+                fadeIn: 2,
+                fadeOut: 3,
+              },
+            ],
+          },
+          {
+            id: 'sfx',
+            kind: 'audio',
+            muted: true,
+            clips: [
+              {
+                id: 's',
+                kind: 'audio',
+                assetId: music.id,
                 start: 0,
                 trimStart: 0,
-                trimEnd: 30,
-                volume: 0.5,
+                trimEnd: 4,
+                fadeOut: 9,
               },
             ],
           },
@@ -182,8 +217,29 @@ describe('toCapcutTimeline', () => {
       assets,
     );
 
-    expect(timeline.tracks).toHaveLength(1);
-    expect(timeline.assets.map((asset) => asset.id)).toEqual([image.id]);
+    expect(timeline.assets).toContainEqual({
+      id: music.id,
+      type: 'audio',
+      file: 'Nhac_nen-99999999.mp3',
+      durationMs: 32000,
+    });
+    expect(timeline.tracks.map((track) => track.kind)).toEqual(['media', 'audio', 'audio']);
+    expect(timeline.tracks[0]?.clips[0]).toMatchObject({ volume: 0.3, fadeInMs: 1000 });
+    expect(timeline.tracks[0]?.clips[0]).not.toHaveProperty('fadeOutMs');
+    expect(timeline.tracks[1]?.clips).toEqual([
+      {
+        assetId: music.id,
+        startMs: 1000,
+        durationMs: 20000,
+        sourceStartMs: 4000,
+        volume: 0.5,
+        fadeInMs: 2000,
+        fadeOutMs: 3000,
+      },
+    ]);
+    // Fade out 9 giây trên clip 4 giây kẹp còn nửa clip; track tắt tiếng thì âm lượng 0.
+    expect(timeline.tracks[2]?.clips[0]).toMatchObject({ volume: 0, fadeOutMs: 2000 });
+    expect(() => validateTimeline(timeline)).not.toThrow();
   });
 
   it('mặc định khung 1920x1080 và bỏ chữ rỗng', () => {

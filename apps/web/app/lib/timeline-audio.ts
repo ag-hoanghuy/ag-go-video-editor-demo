@@ -47,8 +47,3 @@ export function getClipAudioGain(clip: AudioRange, sourceTime: number): number {
 
   return clamp(gain, 0, 1);
 }
-
-// Clip có chỉnh tiếng khác mặc định: dùng để cảnh báo khi xuất sang ứng dụng chưa hỗ trợ.
-export function hasCustomClipAudio(clip: Pick<TimelineClip, 'volume' | 'fadeIn' | 'fadeOut'>) {
-  return (clip.volume ?? 1) < 1 || (clip.fadeIn ?? 0) > 0 || (clip.fadeOut ?? 0) > 0;
-}

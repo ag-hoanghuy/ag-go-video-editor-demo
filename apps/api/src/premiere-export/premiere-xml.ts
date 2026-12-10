@@ -87,9 +87,14 @@ function fileElement(
   const audio = item.audio
     ? `<audio><samplecharacteristics><depth>16</depth><samplerate>${item.audio.sampleRate}</samplerate></samplecharacteristics><channelcount>${item.audio.channels}</channelcount></audio>`
     : '';
+  // Tệp nhạc chỉ khai báo phần tiếng.
+  const video =
+    item.kind === 'audio'
+      ? ''
+      : `<video><samplecharacteristics>${rate}<width>${item.width}</width><height>${item.height}</height><pixelaspectratio>square</pixelaspectratio></samplecharacteristics></video>`;
 
   // Đường dẫn tương đối với tệp XML: giải nén gói ở đâu Premiere cũng tự tìm thấy media.
-  return `<file id="${id}"><name>${escapeXml(item.file)}</name><pathurl>${premiereMediaDirectory}/${escapeXml(item.file)}</pathurl>${rate}<duration>${item.durationFrames}</duration><media><video><samplecharacteristics>${rate}<width>${item.width}</width><height>${item.height}</height><pixelaspectratio>square</pixelaspectratio></samplecharacteristics></video>${audio}</media></file>`;
+  return `<file id="${id}"><name>${escapeXml(item.file)}</name><pathurl>${premiereMediaDirectory}/${escapeXml(item.file)}</pathurl>${rate}<duration>${item.durationFrames}</duration><media>${video}${audio}</media></file>`;
 }
 
 function clipTiming(
@@ -112,7 +117,59 @@ function textItem(item: PremiereTextItem, id: string, sequence: PremiereSequence
   return `<generatoritem id="${id}"><name>${escapeXml(content)}</name><enabled>TRUE</enabled><duration>${item.endFrame - item.startFrame}</duration>${clipTiming(item, sequence)}${generator}</generatoritem>`;
 }
 
-const silenceFilter = `<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype><mediatype>audio</mediatype>${parameter('level', 'Level', '0')}</effect></filter>`;
+function audioLevelsEffect(level: string): string {
+  return `<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype><mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax>${level}</parameter></effect></filter>`;
+}
+
+/*
+ * Audio Levels dùng hệ số tuyến tính (1 = 0 dB, 0,5 ≈ -6 dB). Fade là keyframe tăng từ 0 lên âm lượng
+ * ở đầu clip và giảm về 0 ở cuối clip; mốc keyframe tính theo khung hình của nguồn (từ in tới out).
+ * Track tắt tiếng hạ mức về 0 (Premiere hiện -∞ dB) để người dùng bật lại được.
+ */
+function audioLevelsFilter(item: PremiereMediaItem, muted: boolean): string {
+  if (muted) {
+    return audioLevelsEffect('<value>0</value>');
+  }
+
+  const { volume, fadeInFrames, fadeOutFrames } = item.audio;
+
+  if (volume === 1 && fadeInFrames === 0 && fadeOutFrames === 0) {
+    return '';
+  }
+
+  const outFrame = item.inFrame + item.endFrame - item.startFrame;
+  const points: Array<[number, number]> = [];
+
+  if (fadeInFrames > 0) {
+    points.push([item.inFrame, 0], [item.inFrame + fadeInFrames, volume]);
+  }
+
+  if (fadeOutFrames > 0) {
+    points.push([outFrame - fadeOutFrames, volume], [outFrame, 0]);
+  }
+
+  const keyframes = points
+    .map(
+      ([when, value]) =>
+        `<keyframe><when>${when}</when><value>${formatNumber(value)}</value></keyframe>`,
+    )
+    .join('');
+
+  return audioLevelsEffect(`<value>${formatNumber(volume)}</value>${keyframes}`);
+}
+
+// file: khai báo tệp (đầy đủ ở lần dùng đầu, sau đó chỉ tham chiếu id).
+function audioClipItem(
+  id: string,
+  item: PremiereMediaItem,
+  media: PremiereMedia,
+  file: string,
+  muted: boolean,
+  links: string,
+  sequence: PremiereSequence,
+): string {
+  return `<clipitem id="${id}"><name>${escapeXml(media.file)}</name><enabled>TRUE</enabled><duration>${media.durationFrames}</duration>${clipTiming(item, sequence)}${file}<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>${audioLevelsFilter(item, muted)}${links}</clipitem>`;
+}
 
 export function buildPremiereXml(sequence: PremiereSequence): string {
   const mediaById = new Map(sequence.media.map((item) => [item.assetId, item]));
@@ -123,7 +180,39 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
   let clipIndex = 0;
   let durationFrames = 0;
 
-  sequence.tracks.forEach((track, trackIndex) => {
+  for (const track of sequence.tracks) {
+    if (track.kind === 'audio') {
+      const items = track.items.flatMap((item) => {
+        const media = item.type === 'media' ? mediaById.get(item.assetId) : undefined;
+
+        if (item.type !== 'media' || !media) {
+          return [];
+        }
+
+        durationFrames = Math.max(durationFrames, item.endFrame);
+        return [
+          audioClipItem(
+            `clipitem-${++clipIndex}`,
+            item,
+            media,
+            fileElement(media, sequence, writtenFiles),
+            track.muted,
+            '',
+            sequence,
+          ),
+        ];
+      });
+
+      if (items.length > 0) {
+        audioTracks.push(
+          `<track>${items.join('')}<enabled>TRUE</enabled><locked>FALSE</locked></track>`,
+        );
+      }
+
+      continue;
+    }
+
+    const trackIndex = videoTracks.length;
     const videoItems: string[] = [];
     const audioItems: string[] = [];
 
@@ -154,9 +243,16 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
       );
 
       if (media.audio) {
-        // Track tắt tiếng giữ clip tiếng nhưng hạ mức về 0 (Premiere hiện -∞ dB), người dùng bật lại được.
         audioItems.push(
-          `<clipitem id="${audioId}"><name>${name}</name><enabled>TRUE</enabled><duration>${media.durationFrames}</duration>${clipTiming(item, sequence)}<file id="file-${media.assetId}"/><sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>${track.muted ? silenceFilter : ''}${links}</clipitem>`,
+          audioClipItem(
+            audioId,
+            item,
+            media,
+            `<file id="file-${media.assetId}"/>`,
+            track.muted,
+            links,
+            sequence,
+          ),
         );
       }
     }
@@ -170,7 +266,7 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
         `<track>${audioItems.join('')}<enabled>TRUE</enabled><locked>FALSE</locked></track>`,
       );
     }
-  });
+  }
 
   const format = `<format><samplecharacteristics>${rate}<width>${sequence.canvas.width}</width><height>${sequence.canvas.height}</height><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics></format>`;
 

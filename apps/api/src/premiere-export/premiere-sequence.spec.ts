@@ -31,7 +31,16 @@ const image: PremiereSourceAsset = {
   height: 600,
   durationSeconds: null,
 };
-const assets = new Map([video, vertical, image].map((asset) => [asset.id, asset]));
+const music: PremiereSourceAsset = {
+  id: '99999999-9999-4999-8999-999999999999',
+  kind: 'audio',
+  filename: 'Nhạc nền.mp3',
+  width: null,
+  height: null,
+  durationSeconds: 32,
+};
+const assets = new Map([video, vertical, image, music].map((asset) => [asset.id, asset]));
+const fullVolume = { volume: 1, fadeInFrames: 0, fadeOutFrames: 0 };
 const stereo = { channels: 2, sampleRate: 48000 };
 
 function project(timeline: ProjectTimeline) {
@@ -118,6 +127,7 @@ describe('toPremiereSequence', () => {
     ]);
     expect(sequence.tracks).toEqual([
       {
+        kind: 'video',
         muted: false,
         items: [
           {
@@ -127,6 +137,7 @@ describe('toPremiereSequence', () => {
             endFrame: 180,
             inFrame: 60,
             transform: { scale: 1, x: 0, y: 0 },
+            audio: fullVolume,
           },
           {
             type: 'media',
@@ -135,10 +146,12 @@ describe('toPremiereSequence', () => {
             endFrame: 330,
             inFrame: 0,
             transform: { scale: 1, x: 0, y: 0 },
+            audio: fullVolume,
           },
         ],
       },
       {
+        kind: 'video',
         muted: true,
         items: [
           {
@@ -148,6 +161,7 @@ describe('toPremiereSequence', () => {
             endFrame: 150,
             inFrame: 0,
             transform: { scale: 0.4, x: 0.5, y: 0.5 },
+            audio: fullVolume,
           },
           {
             type: 'text',
@@ -161,7 +175,7 @@ describe('toPremiereSequence', () => {
     ]);
   });
 
-  it('bỏ qua track âm thanh (chưa xuất sang Premiere), không đòi tệp nhạc trong thư viện', () => {
+  it('track nhạc thành track Audio: tệp chỉ có tiếng, âm lượng và fade theo khung hình', () => {
     const sequence = toPremiereSequence(
       project({
         tracks: [
@@ -169,23 +183,82 @@ describe('toPremiereSequence', () => {
             id: 'main',
             muted: false,
             clips: [
-              { id: 'a', kind: 'image', assetId: image.id, start: 0, trimStart: 0, trimEnd: 5 },
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: video.id,
+                start: 0,
+                trimStart: 0,
+                trimEnd: 6,
+                volume: 0.3,
+                fadeIn: 1,
+              },
             ],
           },
           {
             id: 'music',
             kind: 'audio',
-            muted: false,
+            muted: true,
             clips: [
               {
                 id: 'm',
                 kind: 'audio',
-                assetId: '99999999-9999-4999-8999-999999999999',
-                start: 0,
-                trimStart: 0,
-                trimEnd: 30,
+                assetId: music.id,
+                start: 1,
+                trimStart: 4,
+                trimEnd: 24,
                 volume: 0.5,
+                fadeIn: 2,
+                fadeOut: 3,
               },
+            ],
+          },
+        ],
+      }),
+      assets,
+      new Map([
+        [video.id, stereo],
+        [music.id, { channels: 1, sampleRate: 44100 }],
+      ]),
+    );
+
+    expect(sequence.media).toContainEqual({
+      assetId: music.id,
+      file: 'Nhac_nen-99999999.mp3',
+      kind: 'audio',
+      width: 0,
+      height: 0,
+      durationFrames: 960,
+      audio: { channels: 1, sampleRate: 44100 },
+    });
+    expect(sequence.tracks.map((track) => [track.kind, track.muted])).toEqual([
+      ['video', false],
+      ['audio', true],
+    ]);
+    expect(sequence.tracks[0]?.items[0]).toMatchObject({
+      audio: { volume: 0.3, fadeInFrames: 30, fadeOutFrames: 0 },
+    });
+    expect(sequence.tracks[1]?.items[0]).toMatchObject({
+      type: 'media',
+      assetId: music.id,
+      startFrame: 30,
+      endFrame: 630,
+      inFrame: 120,
+      audio: { volume: 0.5, fadeInFrames: 60, fadeOutFrames: 90 },
+    });
+  });
+
+  it('ffprobe không đọc được tệp nhạc thì vẫn khai báo stereo 48 kHz', () => {
+    const sequence = toPremiereSequence(
+      project({
+        tracks: [
+          { id: 'main', muted: false, clips: [] },
+          {
+            id: 'music',
+            kind: 'audio',
+            muted: false,
+            clips: [
+              { id: 'm', kind: 'audio', assetId: music.id, start: 0, trimStart: 0, trimEnd: 5 },
             ],
           },
         ],
@@ -194,8 +267,7 @@ describe('toPremiereSequence', () => {
       new Map(),
     );
 
-    expect(sequence.tracks).toHaveLength(1);
-    expect(sequence.media.map((item) => item.assetId)).toEqual([image.id]);
+    expect(sequence.media[0]?.audio).toEqual({ channels: 2, sampleRate: 48000 });
   });
 
   it('cắt đoạn vượt độ dài video và dời clip chồng 1 khung do làm tròn', () => {

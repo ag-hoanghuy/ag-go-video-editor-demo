@@ -16,16 +16,17 @@ export interface Timeline {
 
 export interface TimelineAsset {
   id: string;
-  type: 'video' | 'image';
+  type: 'video' | 'image' | 'audio';
   /** Đường dẫn tương đối tới file, do MediaSource giải quyết. Tên file (basename) phải duy nhất. */
   file: string;
-  width: number;
-  height: number;
-  /** Bắt buộc với video. */
+  /** Bắt buộc với video và ảnh; tệp âm thanh không có kích thước. */
+  width?: number;
+  height?: number;
+  /** Bắt buộc với video và âm thanh. */
   durationMs?: number;
 }
 
-export type TimelineTrack = MediaTrack | TextTrack;
+export type TimelineTrack = MediaTrack | TextTrack | AudioTrack;
 
 export interface MediaTrack {
   kind: 'media';
@@ -39,14 +40,27 @@ export interface TextTrack {
   clips: TextClip[];
 }
 
+/** Track nhạc: chỉ chứa clip của asset âm thanh, CapCut hiện dưới track video. */
+export interface AudioTrack {
+  kind: 'audio';
+  name?: string;
+  clips: MediaClip[];
+}
+
 export interface MediaClip {
   assetId: string;
   startMs: number;
   durationMs: number;
-  /** Chỉ dùng cho video: điểm bắt đầu cắt trong file nguồn. Mặc định 0. */
+  /** Dùng cho video và âm thanh: điểm bắt đầu cắt trong file nguồn. Mặc định 0. */
   sourceStartMs?: number;
-  /** Mặc định 0. Đã kiểm trên CapCut 9.9.0.4252: 1 hiện 0,0 dB, 0 hiện -∞ dB. */
+  /**
+   * Hệ số tuyến tính, mặc định 0. Đã kiểm trên CapCut 9.9.0.4252: 1 hiện 0,0 dB, 0 hiện -∞ dB,
+   * CapCut lưu -6 dB thành 0,501.
+   */
   volume?: number;
+  /** Fade tiếng đầu/cuối clip (video hoặc âm thanh). CapCut lưu ở materials.audio_fades. */
+  fadeInMs?: number;
+  fadeOutMs?: number;
   layout?: ClipLayout;
 }
 

@@ -39,6 +39,7 @@ function guideText(packageName: string): string {
     `- Đã kiểm trên Premiere Pro ${testedPremiereVersion}. Phiên bản khác chưa kiểm.`,
     `- Giữ nguyên thư mục "${premiereMediaDirectory}" cạnh tệp XML, không đổi tên tệp bên trong.`,
     '- Chữ được nhập thành lớp chữ sửa được, dùng font Arial.',
+    '- Nhạc nằm ở các track Audio riêng; âm lượng và fade của từng clip nằm trong Audio Levels (đường âm lượng trên clip).',
     '',
   ].join('\r\n');
 }
@@ -105,13 +106,13 @@ export class PremiereExportService {
     }
   }
 
-  // ffprobe chỉ đọc phần đầu tệp qua URL ký tạm; đọc lỗi thì xuất không kèm tiếng thay vì hỏng cả gói.
+  // ffprobe chỉ đọc phần đầu tệp qua URL ký tạm; đọc lỗi thì video xuất không kèm tiếng thay vì hỏng cả gói.
   private async probeAudio(
     assets: Map<string, AssetEntity>,
   ): Promise<Map<string, MediaAudioInfo | null>> {
     const entries = await Promise.all(
       [...assets.values()]
-        .filter((asset) => asset.kind === 'video')
+        .filter((asset) => asset.kind !== 'image')
         .map(async (asset) => {
           try {
             const { url } = await this.storageService.createPresignedGetUrl(asset.storageKey);
