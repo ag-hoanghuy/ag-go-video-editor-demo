@@ -9,6 +9,7 @@ import { defaultProjectName, ProjectsService } from './projects.service';
 
 const videoAssetId = '11111111-1111-4111-8111-111111111111';
 const imageAssetId = '22222222-2222-4222-8222-222222222222';
+const audioAssetId = '55555555-5555-4555-8555-555555555555';
 
 function createProjectRepository() {
   const rows = new Map<string, ProjectEntity>();
@@ -54,6 +55,7 @@ function setup() {
   const assets = createAssetRepository([
     { id: videoAssetId, kind: 'video', status: 'ready' },
     { id: imageAssetId, kind: 'image', status: 'ready' },
+    { id: audioAssetId, kind: 'audio', status: 'ready' },
   ]);
   const service = new ProjectsService(
     projects as unknown as Repository<ProjectEntity>,
@@ -249,6 +251,47 @@ describe('ProjectsService', () => {
         },
       }),
     ).rejects.toThrow('có nội dung');
+  });
+
+  it('lưu track âm thanh cùng âm lượng và fade; từ chối clip đặt sai loại track', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+    const base = timeline({ volume: 0.4, fadeIn: 1.5 });
+    const audioClip = {
+      id: 'clip-m',
+      assetId: audioAssetId,
+      kind: 'audio' as const,
+      start: 0,
+      trimStart: 0,
+      trimEnd: 30,
+      volume: 0.8,
+      fadeIn: 2,
+      fadeOut: 3,
+    };
+    const withMusic = {
+      tracks: [
+        ...base.tracks,
+        { id: 'music', kind: 'audio' as const, muted: false, clips: [audioClip] },
+      ],
+    };
+    const save = (value: ProjectTimeline) =>
+      service.saveProject(project.id, { version: 1, name: 'A', timeline: value });
+
+    await expect(
+      save({ tracks: [base.tracks[0]!, { id: 'x', muted: false, clips: [audioClip] }] }),
+    ).rejects.toThrow('track âm thanh');
+    await expect(
+      save({
+        tracks: [
+          base.tracks[0]!,
+          { id: 'music', kind: 'audio', muted: false, clips: [base.tracks[1]!.clips[0]!] },
+        ],
+      }),
+    ).rejects.toThrow('track âm thanh');
+    await expect(save({ tracks: [{ ...base.tracks[0]!, kind: 'audio' }] })).rejects.toThrow(
+      'track chính',
+    );
+    await expect(save(withMusic)).resolves.toMatchObject({ version: 2, timeline: withMusic });
   });
 
   it('mở dự án không tồn tại thì báo 404', async () => {

@@ -3,6 +3,7 @@ import type {
   ProjectClipTransform,
   ProjectTextStyle,
   ProjectTimeline,
+  ProjectTimelineClip,
 } from '@ag-go-video-editor/shared';
 import type { AssetEntity } from '../assets/entities/asset.entity';
 
@@ -15,6 +16,13 @@ export class RenderPlanError extends Error {
 
 export type RenderSourceAsset = Pick<AssetEntity, 'id' | 'kind'>;
 
+// Âm lượng 0..1 và fade (giây, tối đa nửa độ dài clip) của clip có tiếng.
+export interface RenderAudioSettings {
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+}
+
 export interface RenderMediaLayer {
   type: 'media';
   assetId: string;
@@ -23,6 +31,16 @@ export interface RenderMediaLayer {
   duration: number;
   sourceStart: number;
   transform: ProjectClipTransform;
+  audio: RenderAudioSettings;
+}
+
+export interface RenderAudioLayer {
+  type: 'audio';
+  assetId: string;
+  start: number;
+  duration: number;
+  sourceStart: number;
+  audio: RenderAudioSettings;
 }
 
 export interface RenderTextLayer {
@@ -35,7 +53,7 @@ export interface RenderTextLayer {
 
 export interface RenderTrack {
   muted: boolean;
-  layers: Array<RenderMediaLayer | RenderTextLayer>;
+  layers: Array<RenderMediaLayer | RenderTextLayer | RenderAudioLayer>;
 }
 
 export interface RenderPlan {
@@ -52,6 +70,17 @@ const defaultCanvas: ProjectCanvas = { width: 1920, height: 1080 };
 const identityTransform: ProjectClipTransform = { scale: 1, x: 0, y: 0 };
 // Clip ngắn hơn một khung hình không hiện được nên bỏ qua.
 const minimumLayerDuration = 1 / renderFps;
+
+// Web đã giới hạn khi chỉnh; kẹp lại vì clip có thể bị cắt ngắn sau khi đặt fade.
+function toAudioSettings(clip: ProjectTimelineClip, duration: number): RenderAudioSettings {
+  const clampFade = (value: number | undefined) => Math.min(Math.max(0, value ?? 0), duration / 2);
+
+  return {
+    volume: Math.min(Math.max(0, clip.volume ?? 1), 1),
+    fadeIn: clampFade(clip.fadeIn),
+    fadeOut: clampFade(clip.fadeOut),
+  };
+}
 
 /*
  * Thu khung về cạnh ngắn tối đa maxShortSide (không phóng to), làm tròn số chẵn cho yuv420p.
@@ -98,6 +127,20 @@ export function toRenderPlan(
       }
 
       assetIds.add(asset.id);
+      const audio = toAudioSettings(clip, duration);
+
+      if (asset.kind === 'audio') {
+        layers.push({
+          type: 'audio',
+          assetId: asset.id,
+          start: clip.start,
+          duration,
+          sourceStart: clip.trimStart,
+          audio,
+        });
+        continue;
+      }
+
       layers.push({
         type: 'media',
         assetId: asset.id,
@@ -106,6 +149,7 @@ export function toRenderPlan(
         duration,
         sourceStart: asset.kind === 'video' ? clip.trimStart : 0,
         transform,
+        audio,
       });
     }
 

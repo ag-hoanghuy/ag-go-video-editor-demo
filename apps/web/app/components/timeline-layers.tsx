@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { LocalMediaItem } from '../lib/local-media';
 import {
+  getAudioSpans,
   getClipTransform,
   getLayerTransformStyle,
   getOverlayLayersAt,
@@ -18,7 +19,7 @@ interface TimelineLayersProps {
   frame: { width: number; height: number };
 }
 
-// Lớp phủ (video/ảnh ở track trên) và chữ, vẽ chồng lên video track chính theo thứ tự track.
+// Lớp phủ (video/ảnh ở track trên) và chữ, vẽ chồng lên video track chính theo thứ tự track; nhạc phát bằng thẻ audio ẩn.
 export function TimelineLayers({
   tracks,
   mediaItems,
@@ -32,19 +33,21 @@ export function TimelineLayers({
   );
   const layers = getOverlayLayersAt(tracks, timelineTime);
   const videoSpans = getOverlayVideoSpans(tracks, timelineTime);
+  const audioSpans = getAudioSpans(tracks, timelineTime);
+  const syncSpans = [...videoSpans, ...audioSpans];
   const visibleIds = new Set(layers.map((layer) => layer.clip.id));
-  const videoElementsRef = useRef(new Map<string, HTMLVideoElement>());
+  const mediaElementsRef = useRef(new Map<string, HTMLMediaElement>());
   const syncRef = useRef<TimelineMediaSync | null>(null);
-  const latestRef = useRef({ spans: videoSpans, time: timelineTime, isPlaying });
+  const latestRef = useRef({ spans: syncSpans, time: timelineTime, isPlaying });
 
   useEffect(() => {
     syncRef.current = new TimelineMediaSync(
-      (spanId): SyncedMediaElement | null => videoElementsRef.current.get(spanId) ?? null,
+      (spanId): SyncedMediaElement | null => mediaElementsRef.current.get(spanId) ?? null,
     );
   }, []);
 
   useEffect(() => {
-    latestRef.current = { spans: videoSpans, time: timelineTime, isPlaying };
+    latestRef.current = { spans: syncSpans, time: timelineTime, isPlaying };
     syncRef.current?.update({ ...latestRef.current, now: performance.now() });
   });
 
@@ -62,11 +65,11 @@ export function TimelineLayers({
     return () => cancelAnimationFrame(frameId);
   }, [isPlaying]);
 
-  const attachVideo = (clipId: string) => (element: HTMLVideoElement | null) => {
+  const attachMedia = (clipId: string) => (element: HTMLMediaElement | null) => {
     if (element) {
-      videoElementsRef.current.set(clipId, element);
+      mediaElementsRef.current.set(clipId, element);
     } else {
-      videoElementsRef.current.delete(clipId);
+      mediaElementsRef.current.delete(clipId);
     }
   };
 
@@ -81,7 +84,7 @@ export function TimelineLayers({
         return media && clip ? (
           <video
             key={span.id}
-            ref={attachVideo(span.id)}
+            ref={attachMedia(span.id)}
             className="timeline-layer-media"
             src={media.objectUrl}
             preload="auto"
@@ -93,6 +96,13 @@ export function TimelineLayers({
               visibility: visibleIds.has(span.id) ? 'visible' : 'hidden',
             }}
           />
+        ) : null;
+      })}
+      {audioSpans.map((span) => {
+        const media = mediaById.get(span.mediaId);
+
+        return media ? (
+          <audio key={span.id} ref={attachMedia(span.id)} src={media.objectUrl} preload="auto" />
         ) : null;
       })}
       {layers.map(({ clip, trackIndex }) => {

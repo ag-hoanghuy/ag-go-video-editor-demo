@@ -70,6 +70,7 @@ import {
   type TimelineClipTransform,
   type TimelineTrimEdge,
 } from '../lib/timeline';
+import { hasCustomClipAudio } from '../lib/timeline-audio';
 import {
   getClipTransform,
   getLayerTransformStyle,
@@ -87,6 +88,7 @@ import {
   getMainTrackPlaybackSegments,
   getTimelineCutTarget,
   getTimelineTracksDuration,
+  isAudioTimelineTrack,
   moveTimelineClip,
   removeTimelineClipSide,
   splitTimelineTrackClip,
@@ -546,7 +548,7 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   );
 }
 
-type LeftPanel = 'media' | 'text';
+type LeftPanel = 'media' | 'audio' | 'text';
 
 interface ToolRailItem {
   panel: LeftPanel | null;
@@ -554,10 +556,10 @@ interface ToolRailItem {
   icon: LucideIcon;
 }
 
-// Âm thanh và Hiệu ứng chưa có tính năng nên giữ chỗ ở trạng thái khóa.
+// Hiệu ứng chưa có tính năng nên giữ chỗ ở trạng thái khóa.
 const toolRailItems: ToolRailItem[] = [
   { panel: 'media', label: 'Phương tiện', icon: Clapperboard },
-  { panel: null, label: 'Âm thanh', icon: Music },
+  { panel: 'audio', label: 'Âm thanh', icon: Music },
   { panel: 'text', label: 'Văn bản', icon: Type },
   { panel: null, label: 'Hiệu ứng', icon: Sparkles },
 ];
@@ -648,7 +650,8 @@ function PreviewWorkspace({
           )
       : null;
   const showLibraryControls = Boolean(media && !isPlaying && target?.mode === 'library');
-  const isVideoMedia = media?.kind === 'video';
+  // Tệp âm thanh xem trong thư viện cũng phát bằng thẻ video (khung đen kèm nút điều khiển).
+  const isVideoMedia = media?.kind === 'video' || media?.kind === 'audio';
   const firstPlayerIsActive = isVideoMedia && activePlayerIndex === 0;
   const secondPlayerIsActive = isVideoMedia && activePlayerIndex === 1;
   const isVideoLoading = useVideoLoading(
@@ -925,6 +928,16 @@ export function LocalVideoEditor() {
 
             dispatch({ type: 'update-media', id: item.id, changes: { duration, width, height } });
 
+            // Tệp âm thanh không có hình nên không tạo ảnh xem trước.
+            if (item.kind === 'audio') {
+              dispatch({
+                type: 'update-media',
+                id: item.id,
+                changes: { status: 'ready', errorMessage: null },
+              });
+              continue;
+            }
+
             const thumbnailBlob = await createLocalVideoThumbnail(
               resource.objectUrl,
               duration,
@@ -1112,7 +1125,7 @@ export function LocalVideoEditor() {
 
     if (acceptedFiles.length === 0) {
       setLibraryMessage(
-        `Không có tệp video MP4/MOV hoặc ảnh JPG/PNG/WebP hợp lệ. Đã bỏ qua ${invalidFileCount} tệp.`,
+        `Không có tệp video MP4/MOV, ảnh JPG/PNG/WebP hoặc âm thanh MP3/WAV/M4A/AAC hợp lệ. Đã bỏ qua ${invalidFileCount} tệp.`,
       );
       return;
     }
@@ -1149,7 +1162,7 @@ export function LocalVideoEditor() {
     });
 
     dispatch({ type: 'add-media', items });
-    processingQueueRef.current.push(...items.filter((item) => item.kind === 'video'));
+    processingQueueRef.current.push(...items.filter((item) => item.kind !== 'image'));
 
     for (const item of items.filter((mediaItem) => mediaItem.kind === 'image')) {
       readLocalImageSize(item.objectUrl)
@@ -1372,6 +1385,11 @@ export function LocalVideoEditor() {
     [timelineTracks],
   );
   const hasTimelineClips = getAllTimelineClips(timelineTracks).length > 0;
+  const hasAudioEdits = timelineTracks.some(
+    (track) =>
+      (isAudioTimelineTrack(track) && track.clips.length > 0) ||
+      track.clips.some(hasCustomClipAudio),
+  );
   const timelineDuration = getTimelineTracksDuration(timelineTracks);
   const safeTimelineTime = clampTimelineTime(currentTimelineTime, timelineDuration);
   const mediaDurations = useMemo(
@@ -1404,6 +1422,7 @@ export function LocalVideoEditor() {
   // Chỉ cho kéo trên khung xem trước khi clip đang chọn có mặt ở vị trí playhead.
   const previewSelection =
     selectedTimelineClip &&
+    selectedTimelineClip.kind !== 'audio' &&
     selectedTimelineClip.start <= safeTimelineTime + timelineComparisonEpsilon &&
     safeTimelineTime <
       selectedTimelineClip.start + selectedTimelineClip.trimEnd - selectedTimelineClip.trimStart
@@ -1769,8 +1788,11 @@ export function LocalVideoEditor() {
           }}
         />
         <div className="editor-side-panel">
-          {layout.isLibraryCollapsed ? null : leftPanel === 'media' ? (
+          {layout.isLibraryCollapsed ? null : leftPanel === 'text' ? (
+            <TextPanel onAddText={handleAddText} />
+          ) : (
             <MediaLibrary
+              filter={leftPanel === 'audio' ? 'audio' : 'all'}
               mediaItems={editorState.mediaItems}
               activeMediaId={editorState.activeMediaId}
               usedMediaIds={usedMediaIds}
@@ -1782,8 +1804,6 @@ export function LocalVideoEditor() {
               onPauseUpload={pauseUpload}
               onResumeUpload={handleResumeUpload}
             />
-          ) : (
-            <TextPanel onAddText={handleAddText} />
           )}
         </div>
         <PanelResizer
@@ -1844,6 +1864,7 @@ export function LocalVideoEditor() {
               <ExportMenu
                 projectId={projectPersistence.projectId}
                 hasClips={hasTimelineClips}
+                hasAudioEdits={hasAudioEdits}
                 canvas={canvas}
                 durationSeconds={timelineDuration}
                 onSave={projectPersistence.saveNow}

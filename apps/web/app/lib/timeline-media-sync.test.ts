@@ -9,6 +9,7 @@ class FakeVideo implements SyncedMediaElement {
   currentTime = 0;
   paused = true;
   muted = false;
+  volume = 1;
 
   play = async () => {
     this.paused = false;
@@ -20,7 +21,14 @@ class FakeVideo implements SyncedMediaElement {
 }
 
 // Video phủ từ giây 5 đến 9 trên timeline, bắt đầu ở giây 8 của file nguồn.
-const span: TimelineSyncSpan = { id: 'a', start: 5, end: 9, sourceStart: 8, muted: false };
+const span: TimelineSyncSpan = {
+  id: 'a',
+  start: 5,
+  end: 9,
+  sourceStart: 8,
+  muted: false,
+  volume: 1,
+};
 
 function setup() {
   const video = new FakeVideo();
@@ -82,5 +90,15 @@ describe('TimelineMediaSync', () => {
     update(6, true, 0, [{ ...span, muted: true }]);
 
     expect(video.muted).toBe(true);
+  });
+
+  it('áp mức tiếng (âm lượng nhân fade) mỗi lần đồng bộ, kẹp trong 0..1', () => {
+    const { video, update } = setup();
+
+    update(6, true, 0, [{ ...span, volume: 0.35 }]);
+    expect(video.volume).toBe(0.35);
+
+    update(6.1, true, 16, [{ ...span, volume: 1.4 }]);
+    expect(video.volume).toBe(1);
   });
 });

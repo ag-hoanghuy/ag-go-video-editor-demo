@@ -1,4 +1,5 @@
 import { useDraggable } from '@dnd-kit/core';
+import { Music } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { TimelineFilmstrip } from './timeline-filmstrip';
 import { TimelineTrimHandle } from './timeline-trim-handle';
@@ -73,7 +74,7 @@ export function TimelineTrackClip({
   return (
     <div
       ref={setNodeRef}
-      className={`timeline-clip${media ? '' : ' timeline-clip-text'}${isSelected ? ' timeline-clip-selected-container' : ''}${isDragging ? ' timeline-clip-dragging' : ''}`}
+      className={`timeline-clip${media ? '' : ' timeline-clip-text'}${clip.kind === 'audio' ? ' timeline-clip-audio' : ''}${isSelected ? ' timeline-clip-selected-container' : ''}${isDragging ? ' timeline-clip-dragging' : ''}`}
       style={style}
       aria-label={`${name}, ${durationLabel}`}
       onClick={() => onSelect(clip)}
@@ -81,7 +82,7 @@ export function TimelineTrackClip({
       {...listeners}
     >
       <div className={`timeline-clip-visual${isSelected ? ' timeline-clip-selected' : ''}`}>
-        {media ? (
+        {media && clip.kind !== 'audio' ? (
           <TimelineFilmstrip
             clip={clip}
             clipWidth={clipWidth}
@@ -91,6 +92,7 @@ export function TimelineTrackClip({
           />
         ) : null}
         <div className="timeline-clip-copy">
+          {clip.kind === 'audio' ? <Music size={12} aria-hidden="true" /> : null}
           <strong>{name}</strong>
           <span>{durationLabel}</span>
         </div>

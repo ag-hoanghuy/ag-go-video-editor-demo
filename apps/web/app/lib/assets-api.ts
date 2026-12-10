@@ -97,7 +97,7 @@ function isAssetResponse(value: unknown): value is AssetResponse {
   return (
     isRecord(value) &&
     typeof value.id === 'string' &&
-    (value.kind === 'video' || value.kind === 'image') &&
+    (value.kind === 'video' || value.kind === 'image' || value.kind === 'audio') &&
     typeof value.filename === 'string' &&
     typeof value.contentType === 'string' &&
     typeof value.sizeBytes === 'number' &&

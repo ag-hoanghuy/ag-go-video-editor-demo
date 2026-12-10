@@ -30,6 +30,11 @@ const defaultCanvas: ProjectCanvas = { width: 1920, height: 1080 };
 const toMs = (seconds: number): number => Math.round(seconds * 1000);
 
 function toTimelineAsset(asset: CapcutSourceAsset): TimelineAsset {
+  // Máy chủ chỉ cho clip âm thanh nằm trên track âm thanh, và track đó đã được bỏ qua.
+  if (asset.kind === 'audio') {
+    throw new CapcutExportError(`Tệp âm thanh "${asset.filename}" nằm sai track.`);
+  }
+
   if (!asset.width || !asset.height || (asset.kind === 'video' && !asset.durationSeconds)) {
     throw new CapcutExportError(
       `Tệp "${asset.filename}" chưa có đủ thông tin kích thước/thời lượng.`,
@@ -93,7 +98,8 @@ export function toCapcutTimeline(
   };
 
   // Mỗi track của dự án tách thành track media và track chữ vì CapCut không trộn hai loại.
-  for (const track of project.timeline.tracks) {
+  // Track âm thanh chưa xuất sang CapCut (làm ở G2b); web cảnh báo trước khi tải gói.
+  for (const track of project.timeline.tracks.filter((item) => item.kind !== 'audio')) {
     const mediaClips: MediaClip[] = [];
     const textClips: TextClip[] = [];
     let mediaEndMs = 0;

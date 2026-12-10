@@ -1,4 +1,4 @@
-export type TimelineClipKind = 'video' | 'image' | 'text';
+export type TimelineClipKind = 'video' | 'image' | 'text' | 'audio';
 
 // Quy ước giống CapCut: x, y chuẩn hóa -1..1 quanh tâm khung (y dương là lên trên), scale 1 = vừa khung.
 export interface TimelineClipTransform {
@@ -30,6 +30,10 @@ export interface TimelineClip extends TimelineSourceRange {
   start: number;
   transform?: TimelineClipTransform;
   text?: TimelineTextStyle;
+  // Âm lượng 0..1 (thiếu là 1) và độ dài fade (giây, thiếu là 0) cho clip có tiếng.
+  volume?: number;
+  fadeIn?: number;
+  fadeOut?: number;
 }
 
 export const identityClipTransform: TimelineClipTransform = { scale: 1, x: 0, y: 0 };

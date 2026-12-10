@@ -6,7 +6,8 @@ import {
   type TimelineClip,
   type TimelineClipTransform,
 } from './timeline';
-import { getTimelineClipEnd, type TimelineTrack } from './timeline-tracks';
+import { getClipAudioGain } from './timeline-audio';
+import { getTimelineClipEnd, isAudioTimelineTrack, type TimelineTrack } from './timeline-tracks';
 
 export interface TimelineLayer {
   clip: TimelineClip;
@@ -14,13 +15,15 @@ export interface TimelineLayer {
   muted: boolean;
 }
 
-export interface TimelineVideoSpan {
+export interface TimelineMediaSpan {
   id: string;
   mediaId: string;
   start: number;
   end: number;
   sourceStart: number;
   muted: boolean;
+  // Mức tiếng 0..1 tại thời điểm đang xem (âm lượng nhân fade).
+  volume: number;
 }
 
 export interface LayerBox {
@@ -44,13 +47,28 @@ function isClipActiveAt(clip: TimelineClip, time: number): boolean {
   return clip.start <= time + timelineComparisonEpsilon && time < getTimelineClipEnd(clip);
 }
 
-// Lớp đang hiện trên các track phủ (bỏ track chính), xếp từ dưới lên trên.
+function toSpan(clip: TimelineClip, muted: boolean, time: number): TimelineMediaSpan {
+  const end = clip.start + getTimelineClipDuration(clip);
+  const sourceTime = clip.trimStart + Math.min(Math.max(0, time - clip.start), end - clip.start);
+
+  return {
+    id: clip.id,
+    mediaId: clip.mediaId,
+    start: clip.start,
+    end,
+    sourceStart: clip.trimStart,
+    muted,
+    volume: getClipAudioGain(clip, sourceTime),
+  };
+}
+
+// Lớp đang hiện trên các track phủ (bỏ track chính và track âm thanh), xếp từ dưới lên trên.
 export function getOverlayLayersAt(
   tracks: readonly TimelineTrack[],
   time: number,
 ): TimelineLayer[] {
   const layers = tracks.flatMap((track, trackIndex) =>
-    trackIndex === 0
+    trackIndex === 0 || isAudioTimelineTrack(track)
       ? []
       : track.clips
           .filter((clip) => isClipActiveAt(clip, time))
@@ -70,7 +88,7 @@ export function getOverlayLayersAt(
 export function getOverlayVideoSpans(
   tracks: readonly TimelineTrack[],
   time: number,
-): TimelineVideoSpan[] {
+): TimelineMediaSpan[] {
   const visibleIds = new Set(getOverlayLayersAt(tracks, time).map((layer) => layer.clip.id));
 
   return tracks.flatMap((track, trackIndex) =>
@@ -83,14 +101,22 @@ export function getOverlayVideoSpans(
               (visibleIds.has(clip.id) ||
                 (clip.start > time && clip.start - time <= preloadLookaheadSeconds)),
           )
-          .map((clip) => ({
-            id: clip.id,
-            mediaId: clip.mediaId,
-            start: clip.start,
-            end: clip.start + getTimelineClipDuration(clip),
-            sourceStart: clip.trimStart,
-            muted: track.muted,
-          })),
+          .map((clip) => toSpan(clip, track.muted, time)),
+  );
+}
+
+// Clip nhạc đang phát hoặc sắp phát (nạp trước) trên các track âm thanh.
+export function getAudioSpans(tracks: readonly TimelineTrack[], time: number): TimelineMediaSpan[] {
+  return tracks.flatMap((track) =>
+    isAudioTimelineTrack(track)
+      ? track.clips
+          .filter(
+            (clip) =>
+              isClipActiveAt(clip, time) ||
+              (clip.start > time && clip.start - time <= preloadLookaheadSeconds),
+          )
+          .map((clip) => toSpan(clip, track.muted, time))
+      : [],
   );
 }
 

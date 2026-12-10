@@ -272,7 +272,7 @@ describe('ProjectRenderService', () => {
     expect(failedRender.service.getRender(second.id).error).toBe(
       'Không dựng được video. Thử xuất lại.',
     );
-    expect(existsSync(failedRender.renders[0]!.options.cwd)).toBe(false);
+    await until(() => !existsSync(failedRender.renders[0]!.options.cwd));
   });
 
   it('dự án trống hoặc video quá dài báo lỗi 400 ngay, không tạo lượt xuất', async () => {

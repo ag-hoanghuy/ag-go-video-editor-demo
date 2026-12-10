@@ -128,7 +128,7 @@ export class ProjectsService {
   }
 
   private validateTimelineStructure(timeline: ProjectTimeline): void {
-    if (timeline.tracks[0]?.id !== mainProjectTrackId) {
+    if (timeline.tracks[0]?.id !== mainProjectTrackId || timeline.tracks[0].kind === 'audio') {
       throw new BadRequestException('Track đầu tiên phải là track chính.');
     }
 
@@ -148,6 +148,12 @@ export class ProjectsService {
         }
 
         clipIds.add(clip.id);
+
+        if ((clip.kind === 'audio') !== (track.kind === 'audio')) {
+          throw new BadRequestException(
+            'Clip âm thanh chỉ nằm trên track âm thanh, và track âm thanh chỉ chứa clip âm thanh.',
+          );
+        }
 
         if (clip.kind === 'text' && (track === timeline.tracks[0] || !clip.text || clip.assetId)) {
           throw new BadRequestException(

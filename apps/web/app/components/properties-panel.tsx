@@ -9,11 +9,15 @@ import {
   type TimelineClipTransform,
   type TimelineTextStyle,
 } from '../lib/timeline';
+import { getClipAudioSettings, getMaximumClipFade } from '../lib/timeline-audio';
 import { fromCanvasPixels, getClipTransform, toCanvasPixels } from '../lib/timeline-layers';
 
 export interface ClipChanges {
   transform?: TimelineClipTransform;
   text?: TimelineTextStyle;
+  volume?: number;
+  fadeIn?: number;
+  fadeOut?: number;
 }
 
 interface PropertiesPanelProps {
@@ -30,7 +34,10 @@ const clipKindLabels: Record<TimelineClip['kind'], string> = {
   video: 'Video',
   image: 'Ảnh',
   text: 'Chữ',
+  audio: 'Âm thanh',
 };
+
+const fadeStepSeconds = 0.1;
 
 export function PropertiesPanel({
   canvas,
@@ -56,8 +63,15 @@ export function PropertiesPanel({
       onClipChange({ text: { ...clip.text, ...changes } }, false);
     }
   };
+  const audio = getClipAudioSettings(clip);
+  const maximumFade = getMaximumClipFade(clip);
+  const setFade = (edge: 'fadeIn' | 'fadeOut', value: number | null) => {
+    if (value !== null) {
+      onClipChange({ [edge]: Math.min(maximumFade, Math.max(0, value)) }, false);
+    }
+  };
   // Thanh trượt antd không báo lúc nhả chuột ngoài thanh, nên nghe pointerup trên cả cửa sổ.
-  const startScaleDrag = () => {
+  const startSliderDrag = () => {
     isDraggingSliderRef.current = true;
     onClipEditStart();
     window.addEventListener(
@@ -79,7 +93,7 @@ export function PropertiesPanel({
         </strong>
       </div>
 
-      {clip.kind === 'text' && clip.text ? (
+      {clip.kind === 'audio' ? null : clip.kind === 'text' && clip.text ? (
         <>
           <label className="properties-field">
             <span>Nội dung</span>
@@ -126,7 +140,7 @@ export function PropertiesPanel({
       ) : (
         <div className="properties-field">
           <span>Thu phóng ({Math.round(transform.scale * 100)}%)</span>
-          <div onPointerDown={startScaleDrag}>
+          <div onPointerDown={startSliderDrag}>
             <Slider
               min={5}
               max={400}
@@ -144,34 +158,92 @@ export function PropertiesPanel({
         </div>
       )}
 
-      <div className="properties-row">
-        <label className="properties-field">
-          <span>Vị trí X</span>
-          <InputNumber
-            className="properties-number"
-            value={pixels.x}
-            onChange={(value) => setPosition('x', value)}
-          />
-        </label>
-        <label className="properties-field">
-          <span>Vị trí Y</span>
-          <InputNumber
-            className="properties-number"
-            value={pixels.y}
-            onChange={(value) => setPosition('y', value)}
-          />
-        </label>
-      </div>
+      {clip.kind === 'audio' ? null : (
+        <>
+          <div className="properties-row">
+            <label className="properties-field">
+              <span>Vị trí X</span>
+              <InputNumber
+                className="properties-number"
+                value={pixels.x}
+                onChange={(value) => setPosition('x', value)}
+              />
+            </label>
+            <label className="properties-field">
+              <span>Vị trí Y</span>
+              <InputNumber
+                className="properties-number"
+                value={pixels.y}
+                onChange={(value) => setPosition('y', value)}
+              />
+            </label>
+          </div>
 
-      <Button
-        className="properties-reset"
-        block
-        icon={<RotateCcw size={14} />}
-        disabled={transform.scale === 1 && transform.x === 0 && transform.y === 0}
-        onClick={() => onClipChange({ transform: identityClipTransform }, false)}
-      >
-        Đặt lại vị trí và kích thước
-      </Button>
+          <Button
+            className="properties-reset"
+            block
+            icon={<RotateCcw size={14} />}
+            disabled={transform.scale === 1 && transform.x === 0 && transform.y === 0}
+            onClick={() => onClipChange({ transform: identityClipTransform }, false)}
+          >
+            Đặt lại vị trí và kích thước
+          </Button>
+        </>
+      )}
+
+      {clip.kind === 'video' || clip.kind === 'audio' ? (
+        <section className="properties-section" aria-label="Âm thanh">
+          {clip.kind === 'video' ? <span className="panel-kicker">Âm thanh</span> : null}
+          <div className="properties-field">
+            <span>Âm lượng ({Math.round(audio.volume * 100)}%)</span>
+            <div onPointerDown={startSliderDrag}>
+              <Slider
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round(audio.volume * 100)}
+                tooltip={{ formatter: (value) => `${value}%` }}
+                aria-label="Âm lượng"
+                onChange={(value) =>
+                  onClipChange({ volume: value / 100 }, isDraggingSliderRef.current)
+                }
+              />
+            </div>
+          </div>
+          <div className="properties-row">
+            <label className="properties-field">
+              <span>Fade in</span>
+              <InputNumber
+                className="properties-number"
+                min={0}
+                max={maximumFade}
+                step={fadeStepSeconds}
+                precision={1}
+                suffix="giây"
+                value={audio.fadeIn}
+                onChange={(value) => setFade('fadeIn', value)}
+              />
+            </label>
+            <label className="properties-field">
+              <span>Fade out</span>
+              <InputNumber
+                className="properties-number"
+                min={0}
+                max={maximumFade}
+                step={fadeStepSeconds}
+                precision={1}
+                suffix="giây"
+                value={audio.fadeOut}
+                onChange={(value) => setFade('fadeOut', value)}
+              />
+            </label>
+          </div>
+          <span className="properties-hint">
+            Fade tối đa {maximumFade.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giây (10
+            giây hoặc nửa độ dài clip).
+          </span>
+        </section>
+      ) : null}
     </aside>
   );
 }

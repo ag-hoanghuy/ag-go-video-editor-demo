@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { buildRenderArguments } from './render-ffmpeg';
-import type { RenderPlan } from './render-plan';
+import type { RenderAudioSettings, RenderPlan } from './render-plan';
+
+const fullVolume: RenderAudioSettings = { volume: 1, fadeIn: 0, fadeOut: 0 };
 
 const plan: RenderPlan = {
   canvas: { width: 1920, height: 1080 },
   fps: 30,
   durationSeconds: 6.5,
-  assetIds: ['main', 'silent', 'image'],
+  assetIds: ['main', 'silent', 'image', 'music', 'sfx'],
   tracks: [
     {
       muted: false,
@@ -19,6 +21,7 @@ const plan: RenderPlan = {
           duration: 4,
           sourceStart: 1.25,
           transform: { scale: 1, x: 0, y: 0 },
+          audio: { volume: 0.5, fadeIn: 1, fadeOut: 0.5 },
         },
         {
           type: 'media',
@@ -28,6 +31,7 @@ const plan: RenderPlan = {
           duration: 2.5,
           sourceStart: 0,
           transform: { scale: 1, x: 0, y: 0 },
+          audio: fullVolume,
         },
       ],
     },
@@ -54,6 +58,7 @@ const plan: RenderPlan = {
           duration: 3,
           sourceStart: 0,
           transform: { scale: 0.4, x: 0.5, y: 0.5 },
+          audio: fullVolume,
         },
         {
           type: 'media',
@@ -63,6 +68,33 @@ const plan: RenderPlan = {
           duration: 1,
           sourceStart: 0,
           transform: { scale: 0.5, x: -0.5, y: 0 },
+          audio: fullVolume,
+        },
+      ],
+    },
+    {
+      muted: false,
+      layers: [
+        {
+          type: 'audio',
+          assetId: 'music',
+          start: 1,
+          duration: 5,
+          sourceStart: 10,
+          audio: { volume: 1, fadeIn: 2, fadeOut: 0 },
+        },
+      ],
+    },
+    {
+      muted: true,
+      layers: [
+        {
+          type: 'audio',
+          assetId: 'sfx',
+          start: 0,
+          duration: 2,
+          sourceStart: 0,
+          audio: fullVolume,
         },
       ],
     },
@@ -76,6 +108,8 @@ const args = buildRenderArguments(
       ['main', 'media/main.mp4'],
       ['silent', 'media/silent.mp4'],
       ['image', 'media/logo.png'],
+      ['music', 'media/nhac.mp3'],
+      ['sfx', 'media/sfx.wav'],
     ]),
     audioAssetIds: new Set(['main']),
     subtitleFiles: new Map([[1, 'text-1.ass']]),
@@ -88,7 +122,7 @@ const filters = args[args.indexOf('-filter_complex') + 1]?.split(';') ?? [];
 describe('buildRenderArguments', () => {
   it('mỗi clip là một input: video nhảy tới điểm cắt, ảnh lặp đủ thời lượng; giới hạn luồng', () => {
     expect(args.join(' ')).toContain(
-      '-threads 1 -ss 1.25 -t 4 -i media/main.mp4 -threads 1 -ss 0 -t 2.5 -i media/silent.mp4 -loop 1 -framerate 30 -t 3 -i media/logo.png -threads 1 -ss 0 -t 1 -i media/main.mp4 -filter_complex_threads 2 -filter_complex',
+      '-threads 1 -ss 1.25 -t 4 -i media/main.mp4 -threads 1 -ss 0 -t 2.5 -i media/silent.mp4 -loop 1 -framerate 30 -t 3 -i media/logo.png -threads 1 -ss 0 -t 1 -i media/main.mp4 -ss 10 -t 5 -i media/nhac.mp3 -filter_complex_threads 2 -filter_complex',
     );
   });
 
@@ -118,14 +152,18 @@ describe('buildRenderArguments', () => {
     );
   });
 
-  it('chỉ trộn tiếng của video có tiếng trên track không tắt tiếng, giữ nguyên âm lượng', () => {
+  it('trộn tiếng video có tiếng và nhạc trên track không tắt tiếng, kèm âm lượng và fade', () => {
     expect(filters).toContain(
-      '[0:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=delays=0:all=1[audio0]',
+      '[0:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=0.5,afade=t=in:st=0:d=1,afade=t=out:st=3.5:d=0.5,adelay=delays=0:all=1[audio0]',
+    );
+    expect(filters).toContain(
+      '[4:a]aformat=sample_rates=48000:channel_layouts=stereo,afade=t=in:st=0:d=2,adelay=delays=1000:all=1[audio4]',
     );
     expect(filters.some((filter) => filter.startsWith('[1:a]'))).toBe(false);
     expect(filters.some((filter) => filter.startsWith('[3:a]'))).toBe(false);
+    expect(args).not.toContain('media/sfx.wav');
     expect(filters.at(-1)).toBe(
-      '[silence][audio0]amix=inputs=2:duration=first:normalize=0[audioOut]',
+      '[silence][audio0][audio4]amix=inputs=3:duration=first:normalize=0[audioOut]',
     );
   });
 });

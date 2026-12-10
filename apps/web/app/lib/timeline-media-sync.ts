@@ -2,6 +2,7 @@ export interface SyncedMediaElement {
   currentTime: number;
   paused: boolean;
   muted: boolean;
+  volume: number;
   play: () => Promise<void>;
   pause: () => void;
 }
@@ -12,6 +13,8 @@ export interface TimelineSyncSpan {
   end: number;
   sourceStart: number;
   muted: boolean;
+  // Mức tiếng 0..1 (âm lượng nhân fade) tại thời điểm đang phát.
+  volume: number;
 }
 
 export interface TimelineMediaSyncState {
@@ -29,7 +32,7 @@ const driftToleranceSeconds = 0.12;
 // Video chính đang chờ dữ liệu (timeline đứng yên) quá lâu thì dừng lớp phủ để không chạy lệch.
 const timelineStallPauseMs = 200;
 
-// Đồng bộ các thẻ video lớp phủ theo đồng hồ timeline do bộ phát chính điều khiển.
+// Đồng bộ thẻ video lớp phủ và thẻ nhạc theo đồng hồ timeline do bộ phát chính điều khiển.
 export class TimelineMediaSync {
   private lastTime: number | null = null;
   private lastAdvanceAt = 0;
@@ -54,6 +57,7 @@ export class TimelineMediaSync {
       }
 
       element.muted = span.muted;
+      element.volume = Math.min(Math.max(span.volume, 0), 1);
       const isCovering = time >= span.start - spanEpsilon && time < span.end;
       const expectedTime = isCovering ? span.sourceStart + (time - span.start) : span.sourceStart;
 

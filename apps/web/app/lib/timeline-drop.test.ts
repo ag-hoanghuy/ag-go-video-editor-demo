@@ -31,7 +31,7 @@ describe('resolveTimelineDrop', () => {
         ...base,
         pointerTime: 4,
         pointerY: 120,
-        subject: { clipId: null, duration: 5, grabOffset: 0 },
+        subject: { clipId: null, duration: 5, grabOffset: 0, isAudio: false },
       }),
     ).toEqual({ kind: 'main', index: 0, time: 0 });
     expect(
@@ -39,7 +39,7 @@ describe('resolveTimelineDrop', () => {
         ...base,
         pointerTime: 12,
         pointerY: 120,
-        subject: { clipId: null, duration: 5, grabOffset: 0 },
+        subject: { clipId: null, duration: 5, grabOffset: 0, isAudio: false },
       }),
     ).toEqual({ kind: 'main', index: 1, time: 10 });
   });
@@ -50,7 +50,7 @@ describe('resolveTimelineDrop', () => {
         ...base,
         pointerTime: 5,
         pointerY: 120,
-        subject: { clipId: 'a', duration: 10, grabOffset: 5 },
+        subject: { clipId: 'a', duration: 10, grabOffset: 5, isAudio: false },
       }),
     ).toEqual({ kind: 'main', index: 1, time: 6 });
   });
@@ -61,7 +61,7 @@ describe('resolveTimelineDrop', () => {
         ...base,
         pointerTime: 9,
         pointerY: 60,
-        subject: { clipId: null, duration: 2, grabOffset: 1 },
+        subject: { clipId: null, duration: 2, grabOffset: 1, isAudio: false },
       }),
     ).toEqual({ kind: 'track', trackId: 'overlay', start: 8, duration: 2, createsTrack: false });
     expect(
@@ -69,7 +69,7 @@ describe('resolveTimelineDrop', () => {
         ...base,
         pointerTime: 5,
         pointerY: 60,
-        subject: { clipId: null, duration: 2, grabOffset: 0 },
+        subject: { clipId: null, duration: 2, grabOffset: 0, isAudio: false },
       }),
     ).toMatchObject({ kind: 'track', createsTrack: true });
   });
@@ -80,7 +80,7 @@ describe('resolveTimelineDrop', () => {
         ...base,
         pointerTime: 1,
         pointerY: 20,
-        subject: { clipId: null, duration: 2, grabOffset: 3 },
+        subject: { clipId: null, duration: 2, grabOffset: 3, isAudio: false },
       }),
     ).toEqual({ kind: 'new-track', start: 0, duration: 2 });
   });
@@ -91,7 +91,7 @@ describe('resolveTimelineDrop', () => {
         ...base,
         pointerTime: 12,
         pointerY: 94,
-        subject: { clipId: null, duration: 1, grabOffset: 0 },
+        subject: { clipId: null, duration: 1, grabOffset: 0, isAudio: false },
       }),
     ).toMatchObject({ kind: 'main' });
   });
@@ -118,5 +118,48 @@ describe('snapTimelineClipStart', () => {
     expect(snapTimelineClipStart(9.8, 2, [10], 0.5)).toBe(10);
     expect(snapTimelineClipStart(7.7, 2, [10], 0.5)).toBe(8);
     expect(snapTimelineClipStart(5, 2, [10], 0.5)).toBe(5);
+  });
+});
+
+describe('kéo nhạc', () => {
+  const withMusic: TimelineTrack[] = [
+    ...tracks,
+    { id: 'music', kind: 'audio', clips: [clip('m', 0, 8)], muted: false },
+  ];
+  // Track âm thanh nằm dưới track chính: 166–210.
+  const musicLanes = [...lanes, { trackId: 'music', top: 166, bottom: 210 }];
+  const audioBase = { ...base, tracks: withMusic, lanes: musicLanes };
+  const audioSubject = { clipId: null, duration: 4, grabOffset: 0, isAudio: true };
+
+  it('nhạc thả trên track âm thanh vào đúng track đó, chỗ đã có nhạc thì báo tạo track mới', () => {
+    expect(
+      resolveTimelineDrop({ ...audioBase, pointerTime: 9, pointerY: 190, subject: audioSubject }),
+    ).toEqual({ kind: 'track', trackId: 'music', start: 9, duration: 4, createsTrack: false });
+    expect(
+      resolveTimelineDrop({ ...audioBase, pointerTime: 2, pointerY: 190, subject: audioSubject }),
+    ).toMatchObject({ kind: 'track', trackId: 'music', createsTrack: true });
+  });
+
+  it('nhạc thả lên track hình hoặc vùng track mới thì tạo track âm thanh mới', () => {
+    for (const pointerY of [20, 60, 120]) {
+      expect(
+        resolveTimelineDrop({ ...audioBase, pointerTime: 3, pointerY, subject: audioSubject }),
+      ).toEqual({ kind: 'new-audio-track', start: 3, duration: 4 });
+    }
+    expect(toTimelineDropTarget({ kind: 'new-audio-track', start: 3, duration: 4 })).toEqual({
+      kind: 'new-audio-track',
+      start: 3,
+    });
+  });
+
+  it('video thả xuống vùng track âm thanh thì chèn vào track chính', () => {
+    expect(
+      resolveTimelineDrop({
+        ...audioBase,
+        pointerTime: 12,
+        pointerY: 190,
+        subject: { clipId: null, duration: 5, grabOffset: 0, isAudio: false },
+      }),
+    ).toEqual({ kind: 'main', index: 1, time: 10 });
   });
 });

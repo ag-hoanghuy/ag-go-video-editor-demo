@@ -1,4 +1,4 @@
-import type { RenderMediaLayer, RenderPlan } from './render-plan';
+import type { RenderAudioLayer, RenderMediaLayer, RenderPlan } from './render-plan';
 
 export interface RenderInputFiles {
   // Đường dẫn tương đối với thư mục làm việc của ffmpeg.
@@ -14,6 +14,36 @@ const audioSampleRate = 48000;
 
 function formatNumber(value: number): string {
   return Number(value.toFixed(4)).toString();
+}
+
+/*
+ * Tiếng của clip: đưa về 48 kHz stereo, áp âm lượng và fade theo thời gian trong clip (input đã bắt đầu
+ * từ điểm cắt nên mốc 0 là đầu clip), rồi dời tới vị trí trên timeline.
+ */
+function audioFilter(
+  input: number,
+  layer: RenderMediaLayer | RenderAudioLayer,
+  label: number,
+): string {
+  const { volume, fadeIn, fadeOut } = layer.audio;
+  const chain = [`aformat=sample_rates=${audioSampleRate}:channel_layouts=stereo`];
+
+  if (volume < 1) {
+    chain.push(`volume=${formatNumber(volume)}`);
+  }
+
+  if (fadeIn > 0) {
+    chain.push(`afade=t=in:st=0:d=${formatNumber(fadeIn)}`);
+  }
+
+  if (fadeOut > 0) {
+    chain.push(
+      `afade=t=out:st=${formatNumber(layer.duration - fadeOut)}:d=${formatNumber(fadeOut)}`,
+    );
+  }
+
+  chain.push(`adelay=delays=${Math.round(layer.start * 1000)}:all=1`);
+  return `[${input}:a]${chain.join(',')}[audio${label}]`;
 }
 
 function mediaInput(layer: RenderMediaLayer, file: string, fps: number): string[] {
@@ -55,7 +85,7 @@ export function buildRenderArguments(
 
   plan.tracks.forEach((track, trackIndex) => {
     for (const layer of track.layers) {
-      if (layer.type !== 'media') {
+      if (layer.type === 'text' || (layer.type === 'audio' && track.muted)) {
         continue;
       }
 
@@ -63,6 +93,22 @@ export function buildRenderArguments(
 
       if (!file) {
         throw new Error(`Thiếu tệp nguồn của asset ${layer.assetId}.`);
+      }
+
+      if (layer.type === 'audio') {
+        const input = inputIndex++;
+        const label = layerIndex++;
+        inputs.push(
+          '-ss',
+          formatNumber(layer.sourceStart),
+          '-t',
+          formatNumber(layer.duration),
+          '-i',
+          file,
+        );
+        filters.push(audioFilter(input, layer, label));
+        audioLabels.push(`[audio${label}]`);
+        continue;
       }
 
       const input = inputIndex++;
@@ -82,10 +128,7 @@ export function buildRenderArguments(
       video = `[video${label}]`;
 
       if (!track.muted && layer.kind === 'video' && files.audioAssetIds.has(layer.assetId)) {
-        const delay = Math.round(layer.start * 1000);
-        filters.push(
-          `[${input}:a]aformat=sample_rates=${audioSampleRate}:channel_layouts=stereo,adelay=delays=${delay}:all=1[audio${label}]`,
-        );
+        filters.push(audioFilter(input, layer, label));
         audioLabels.push(`[audio${label}]`);
       }
     }

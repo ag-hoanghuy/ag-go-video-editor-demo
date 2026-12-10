@@ -4,6 +4,7 @@ import {
   fromCanvasPixels,
   getLayerTransformStyle,
   getMediaLayerBox,
+  getAudioSpans,
   getOverlayLayersAt,
   getOverlayVideoSpans,
   maximumOverlayVideoLayers,
@@ -68,9 +69,34 @@ describe('getOverlayVideoSpans', () => {
     );
 
     expect(spans).toEqual([
-      { id: 'a', mediaId: 'm-a', start: 2, end: 7, sourceStart: 1, muted: false },
-      { id: 'b', mediaId: 'm-b', start: 8, end: 12, sourceStart: 1, muted: false },
+      { id: 'a', mediaId: 'm-a', start: 2, end: 7, sourceStart: 1, muted: false, volume: 1 },
+      { id: 'b', mediaId: 'm-b', start: 8, end: 12, sourceStart: 1, muted: false, volume: 1 },
     ]);
+  });
+});
+
+describe('getAudioSpans', () => {
+  const music = (id: string, start: number, duration: number): TimelineClip => ({
+    ...clip(id, start, duration, 'audio'),
+    volume: 0.8,
+    fadeIn: 2,
+    fadeOut: 4,
+  });
+  const withMusic: TimelineTrack[] = [
+    { id: mainTimelineTrackId, clips: [clip('main', 0, 30)], muted: false },
+    { id: 'music', kind: 'audio', clips: [music('m1', 0, 20), music('m2', 21, 5)], muted: false },
+    { id: 'sfx', kind: 'audio', clips: [music('s1', 40, 5)], muted: true },
+  ];
+
+  it('nhạc đang phát (kèm âm lượng nhân fade) và nhạc sắp phát; track âm thanh không phải lớp hình', () => {
+    expect(getAudioSpans(withMusic, 1)).toEqual([
+      { id: 'm1', mediaId: 'm-m1', start: 0, end: 20, sourceStart: 1, muted: false, volume: 0.4 },
+    ]);
+    expect(getAudioSpans(withMusic, 19).map((span) => [span.id, span.volume])).toEqual([
+      ['m1', 0.2],
+    ]);
+    expect(getAudioSpans(withMusic, 20).map((span) => span.id)).toEqual(['m2']);
+    expect(getOverlayLayersAt(withMusic, 1)).toEqual([]);
   });
 });
 

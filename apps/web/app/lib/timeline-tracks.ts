@@ -11,6 +11,8 @@ import {
 
 export interface TimelineTrack {
   id: string;
+  // Không ghi là track hình (video/ảnh/chữ); track âm thanh nằm dưới track chính như CapCut.
+  kind?: 'audio';
   clips: TimelineClip[];
   muted: boolean;
 }
@@ -18,7 +20,8 @@ export interface TimelineTrack {
 export type TimelineDropTarget =
   | { kind: 'main'; index: number }
   | { kind: 'track'; trackId: string; start: number }
-  | { kind: 'new-track'; start: number };
+  | { kind: 'new-track'; start: number }
+  | { kind: 'new-audio-track'; start: number };
 
 export type TimelineCutSide = 'left' | 'right';
 
@@ -48,6 +51,9 @@ export interface TimelinePlaybackSegment {
   trimStart: number;
   trimEnd: number;
   muted: boolean;
+  volume?: number;
+  fadeIn?: number;
+  fadeOut?: number;
 }
 
 export const mainTimelineTrackId = 'main';
@@ -104,7 +110,7 @@ export function createTextClip(start: number): TimelineClip {
 export function updateTimelineClip(
   tracks: readonly TimelineTrack[],
   clipId: string,
-  changes: Pick<Partial<TimelineClip>, 'transform' | 'text'>,
+  changes: Pick<Partial<TimelineClip>, 'transform' | 'text' | 'volume' | 'fadeIn' | 'fadeOut'>,
 ): TimelineTrack[] {
   return tracks.map((track) => ({
     ...track,
@@ -131,7 +137,13 @@ export function getTimelineClipMediaDuration(
   clip: TimelineClip,
   mediaDuration: number | null,
 ): number {
-  return clip.kind === 'video' ? (mediaDuration ?? clip.trimEnd) : maximumImageClipDuration;
+  return clip.kind === 'video' || clip.kind === 'audio'
+    ? (mediaDuration ?? clip.trimEnd)
+    : maximumImageClipDuration;
+}
+
+export function isAudioTimelineTrack(track: TimelineTrack): boolean {
+  return track.kind === 'audio';
 }
 
 export function findTimelineClip(
@@ -200,10 +212,36 @@ function withClip(track: TimelineTrack, clip: TimelineClip): TimelineTrack {
   return { ...track, clips: sortClipsByStart([...track.clips, clip]) };
 }
 
-export function addTimelineClip(
+/*
+ * Nhạc chỉ nằm trên track âm thanh; video/ảnh/chữ không vào track âm thanh. Chữ là lớp phủ: không xếp
+ * vào track chính (sẽ đẩy video), thả vào đó thì tạo track mới.
+ */
+function getClipDropTarget(
   tracks: readonly TimelineTrack[],
   clip: TimelineClip,
   target: TimelineDropTarget,
+): TimelineDropTarget {
+  const targetTrack =
+    target.kind === 'track' ? tracks.find((track) => track.id === target.trackId) : undefined;
+  const start = target.kind === 'main' ? clip.start : target.start;
+
+  if (clip.kind === 'audio') {
+    return targetTrack && isAudioTimelineTrack(targetTrack)
+      ? target
+      : { kind: 'new-audio-track', start };
+  }
+
+  if (target.kind === 'new-audio-track' || (targetTrack && isAudioTimelineTrack(targetTrack))) {
+    return { kind: 'new-track', start };
+  }
+
+  return target.kind === 'main' && clip.kind === 'text' ? { kind: 'new-track', start } : target;
+}
+
+export function addTimelineClip(
+  tracks: readonly TimelineTrack[],
+  clip: TimelineClip,
+  requestedTarget: TimelineDropTarget,
   newTrackId: string,
 ): TimelineTrack[] {
   const [mainTrack, ...overlayTracks] = tracks;
@@ -212,10 +250,7 @@ export function addTimelineClip(
     return [...tracks];
   }
 
-  // Chữ là lớp phủ: không xếp vào track chính (sẽ đẩy video), thả vào đó thì tạo track mới.
-  if (target.kind === 'main' && clip.kind === 'text') {
-    return addTimelineClip(tracks, clip, { kind: 'new-track', start: clip.start }, newTrackId);
-  }
+  const target = getClipDropTarget(tracks, clip, requestedTarget);
 
   if (target.kind === 'main') {
     const index = Math.min(Math.max(0, target.index), mainTrack.clips.length);
@@ -225,9 +260,12 @@ export function addTimelineClip(
 
   const start = Math.max(0, target.start);
   const placedClip = { ...clip, start };
-  const newTrack: TimelineTrack = { id: newTrackId, clips: [placedClip], muted: false };
+  const newTrack: TimelineTrack =
+    clip.kind === 'audio'
+      ? { id: newTrackId, kind: 'audio', clips: [placedClip], muted: false }
+      : { id: newTrackId, clips: [placedClip], muted: false };
 
-  if (target.kind === 'new-track') {
+  if (target.kind === 'new-track' || target.kind === 'new-audio-track') {
     return normalizeTracks([...tracks, newTrack]);
   }
 
@@ -363,12 +401,19 @@ export function splitTimelineTrackClip(
   }
 
   const { clip } = location;
-  const leftClip: TimelineClip = { ...clip, id: leftClipId, trimEnd: sourceTime };
+  // Fade in thuộc đầu clip, fade out thuộc cuối clip nên mỗi nửa chỉ giữ một bên.
+  const leftClip: TimelineClip = {
+    ...clip,
+    id: leftClipId,
+    trimEnd: sourceTime,
+    fadeOut: undefined,
+  };
   const rightClip: TimelineClip = {
     ...clip,
     id: rightClipId,
     trimStart: sourceTime,
     start: clip.start + (sourceTime - clip.trimStart),
+    fadeIn: undefined,
   };
 
   return normalizeTracks(replaceTimelineClip(tracks, location, [leftClip, rightClip]));
@@ -505,6 +550,9 @@ export function getMainTrackPlaybackSegments(
     trimStart: clip.trimStart,
     trimEnd: clip.trimEnd,
     muted: mainTrack?.muted ?? false,
+    volume: clip.volume,
+    fadeIn: clip.fadeIn,
+    fadeOut: clip.fadeOut,
   }));
   const mainEnd = segments.reduce(
     (end, segment) => Math.max(end, segment.start + segment.trimEnd - segment.trimStart),

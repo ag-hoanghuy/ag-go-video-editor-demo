@@ -395,7 +395,15 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
     const withAudio = new Set<string>();
 
     for (const [assetId, file] of mediaFiles) {
-      if (job.assets.get(assetId)?.kind !== 'video') {
+      const kind = job.assets.get(assetId)?.kind;
+
+      // Tệp âm thanh đã được kiểm có tiếng lúc tải lên.
+      if (kind === 'audio') {
+        withAudio.add(assetId);
+        continue;
+      }
+
+      if (kind !== 'video') {
         continue;
       }
 

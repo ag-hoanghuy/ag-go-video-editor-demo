@@ -78,6 +78,11 @@ const identityTransform: ProjectClipTransform = { scale: 1, x: 0, y: 0 };
 const toFrames = (seconds: number): number => Math.round(seconds * premiereFps);
 
 function toPremiereMedia(asset: PremiereSourceAsset, audio: MediaAudioInfo | null): PremiereMedia {
+  // Máy chủ chỉ cho clip âm thanh nằm trên track âm thanh, và track đó đã được bỏ qua.
+  if (asset.kind === 'audio') {
+    throw new PremiereExportError(`Tệp âm thanh "${asset.filename}" nằm sai track.`);
+  }
+
   if (!asset.width || !asset.height || (asset.kind === 'video' && !asset.durationSeconds)) {
     throw new PremiereExportError(
       `Tệp "${asset.filename}" chưa có đủ thông tin kích thước/thời lượng.`,
@@ -144,7 +149,9 @@ export function toPremiereSequence(
   };
 
   // Mỗi track của dự án thành một track video Premiere theo đúng thứ tự lớp (track đầu nằm dưới cùng).
-  const tracks = project.timeline.tracks.map((track): PremiereTrack => {
+  // Track âm thanh chưa xuất sang Premiere (làm ở G2b); web cảnh báo trước khi tải gói.
+  const visualTracks = project.timeline.tracks.filter((track) => track.kind !== 'audio');
+  const tracks = visualTracks.map((track): PremiereTrack => {
     const items: PremiereTrack['items'] = [];
     let previousEndFrame = 0;
 

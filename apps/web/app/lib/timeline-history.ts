@@ -69,7 +69,10 @@ function timelineClipsEqual(left: TimelineClip[], right: TimelineClip[]): boolea
         clip.trimStart === otherClip.trimStart &&
         clip.trimEnd === otherClip.trimEnd &&
         transformsEqual(clip.transform, otherClip.transform) &&
-        textStylesEqual(clip.text, otherClip.text)
+        textStylesEqual(clip.text, otherClip.text) &&
+        clip.volume === otherClip.volume &&
+        clip.fadeIn === otherClip.fadeIn &&
+        clip.fadeOut === otherClip.fadeOut
       );
     })
   );
@@ -84,6 +87,7 @@ function timelineTracksEqual(left: TimelineTrack[], right: TimelineTrack[]): boo
       return (
         otherTrack !== undefined &&
         track.id === otherTrack.id &&
+        track.kind === otherTrack.kind &&
         track.muted === otherTrack.muted &&
         timelineClipsEqual(track.clips, otherTrack.clips)
       );

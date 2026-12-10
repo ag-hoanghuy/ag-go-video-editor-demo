@@ -150,6 +150,42 @@ describe('toCapcutTimeline', () => {
     expect(() => validateTimeline(timeline)).not.toThrow();
   });
 
+  it('bỏ qua track âm thanh (chưa xuất sang CapCut), không đòi tệp nhạc trong thư viện', () => {
+    const timeline = toCapcutTimeline(
+      project({
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              { id: 'a', kind: 'image', assetId: image.id, start: 0, trimStart: 0, trimEnd: 5 },
+            ],
+          },
+          {
+            id: 'music',
+            kind: 'audio',
+            muted: false,
+            clips: [
+              {
+                id: 'm',
+                kind: 'audio',
+                assetId: '99999999-9999-4999-8999-999999999999',
+                start: 0,
+                trimStart: 0,
+                trimEnd: 30,
+                volume: 0.5,
+              },
+            ],
+          },
+        ],
+      }),
+      assets,
+    );
+
+    expect(timeline.tracks).toHaveLength(1);
+    expect(timeline.assets.map((asset) => asset.id)).toEqual([image.id]);
+  });
+
   it('mặc định khung 1920x1080 và bỏ chữ rỗng', () => {
     const timeline = toCapcutTimeline(
       project({

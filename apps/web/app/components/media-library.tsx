@@ -1,6 +1,6 @@
 import { useDraggable } from '@dnd-kit/core';
 import { Button } from 'antd';
-import { CloudUpload, ImageIcon, LoaderCircle, X } from 'lucide-react';
+import { CloudUpload, ImageIcon, LoaderCircle, Music, X } from 'lucide-react';
 import type { ChangeEvent, RefObject } from 'react';
 import { getMediaDndId, type EditorDragData } from '../lib/editor-dnd';
 import {
@@ -11,7 +11,11 @@ import {
   type LocalMediaStatus,
 } from '../lib/local-media';
 
+// 'audio': mục Âm thanh trên thanh công cụ, chỉ hiện tệp âm thanh.
+export type MediaLibraryFilter = 'all' | 'audio';
+
 interface MediaLibraryProps {
+  filter: MediaLibraryFilter;
   mediaItems: LocalMediaItem[];
   activeMediaId: string | null;
   usedMediaIds: ReadonlySet<string>;
@@ -78,6 +82,8 @@ function MediaThumbnail({ item, isUsed }: { item: LocalMediaItem; isUsed: boolea
         <div className="media-thumbnail-placeholder" aria-hidden="true">
           {item.status === 'processing' ? (
             <LoaderCircle className="processing-spinner" size={18} />
+          ) : item.kind === 'audio' ? (
+            <Music size={22} />
           ) : (
             <ImageIcon size={18} />
           )}
@@ -208,6 +214,7 @@ function MediaLibraryItem({
 }
 
 export function MediaLibrary({
+  filter,
   mediaItems,
   activeMediaId,
   usedMediaIds,
@@ -219,11 +226,24 @@ export function MediaLibrary({
   onPauseUpload,
   onResumeUpload,
 }: MediaLibraryProps) {
+  const isAudioFilter = filter === 'audio';
+  const visibleItems = isAudioFilter
+    ? mediaItems.filter((item) => item.kind === 'audio')
+    : mediaItems;
+  const title = isAudioFilter ? 'Âm thanh' : 'Phương tiện';
+  const hint = isAudioFilter
+    ? visibleItems.length > 0
+      ? 'Kéo nhạc xuống dòng thời gian: nhạc nằm trên track âm thanh dưới track chính.'
+      : 'Chưa có âm thanh. Tải MP3/WAV/M4A/AAC lên để thêm nhạc nền.'
+    : visibleItems.length > 0
+      ? 'Kéo video, ảnh hoặc nhạc xuống dòng thời gian để dựng.'
+      : 'Chưa có phương tiện. Tải video MP4/MOV, ảnh JPG/PNG/WebP hoặc âm thanh MP3/WAV/M4A/AAC lên để bắt đầu.';
+
   return (
-    <aside className="media-library" aria-label="Thư viện phương tiện">
+    <aside className="media-library" aria-label={`Thư viện ${title.toLowerCase()}`}>
       <div className="panel-heading">
-        <h1>Phương tiện</h1>
-        <span className="media-count">{mediaItems.length}</span>
+        <h1>{title}</h1>
+        <span className="media-count">{visibleItems.length}</span>
       </div>
 
       <input
@@ -250,10 +270,10 @@ export function MediaLibrary({
           >
             <CloudUpload size={22} aria-hidden="true" />
             <strong>Tải lên</strong>
-            <span>Video MP4/MOV hoặc ảnh</span>
+            <span>{isAudioFilter ? 'MP3, WAV, M4A hoặc AAC' : 'Video, ảnh hoặc âm thanh'}</span>
           </button>
         </li>
-        {mediaItems.map((item) => (
+        {visibleItems.map((item) => (
           <MediaLibraryItem
             key={item.id}
             item={item}
@@ -267,11 +287,7 @@ export function MediaLibrary({
         ))}
       </ul>
 
-      <p className="media-library-hint">
-        {mediaItems.length > 0
-          ? 'Kéo video hoặc ảnh xuống dòng thời gian để dựng.'
-          : 'Chưa có phương tiện. Tải video MP4/MOV hoặc ảnh JPG/PNG/WebP lên để bắt đầu.'}
-      </p>
+      <p className="media-library-hint">{hint}</p>
     </aside>
   );
 }

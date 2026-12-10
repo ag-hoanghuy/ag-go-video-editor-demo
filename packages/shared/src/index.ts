@@ -5,8 +5,10 @@ export interface HealthResponse {
 export type VideoContentType = 'video/mp4';
 export type AssetVideoContentType = VideoContentType | 'video/quicktime';
 export type AssetImageContentType = 'image/jpeg' | 'image/png' | 'image/webp';
-export type AssetContentType = AssetVideoContentType | AssetImageContentType;
-export type AssetKind = 'video' | 'image';
+export type AssetAudioContentType = 'audio/mpeg' | 'audio/wav' | 'audio/mp4' | 'audio/aac';
+export type AssetContentType =
+  AssetVideoContentType | AssetImageContentType | AssetAudioContentType;
+export type AssetKind = 'video' | 'image' | 'audio';
 export type AssetStatus = 'uploading' | 'ready' | 'failed';
 export type AssetProxyStatus = 'not_needed' | 'pending' | 'ready' | 'failed';
 export type AssetUploadMode = 'single' | 'multipart';
@@ -130,7 +132,9 @@ export interface ProjectRenderResponse {
   error: string | null;
 }
 
-export type ProjectClipKind = 'video' | 'image' | 'text';
+export type ProjectClipKind = 'video' | 'image' | 'text' | 'audio';
+// Track không ghi kind là track hình (video/ảnh/chữ); track âm thanh chỉ chứa clip âm thanh.
+export type ProjectTrackKind = 'audio';
 
 // Quy ước giống CapCut: x, y chuẩn hóa -1..1 quanh tâm khung (y dương là lên trên), scale 1 = vừa khung.
 export interface ProjectClipTransform {
@@ -156,10 +160,15 @@ export interface ProjectTimelineClip {
   trimEnd: number;
   transform?: ProjectClipTransform;
   text?: ProjectTextStyle;
+  // Âm lượng 0..1 (thiếu là 1) và độ dài fade (giây, thiếu là 0) cho clip có tiếng.
+  volume?: number;
+  fadeIn?: number;
+  fadeOut?: number;
 }
 
 export interface ProjectTimelineTrack {
   id: string;
+  kind?: ProjectTrackKind;
   muted: boolean;
   clips: ProjectTimelineClip[];
 }

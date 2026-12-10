@@ -12,6 +12,10 @@ const assetContentTypeRules: Record<AssetContentType, AssetContentTypeRule> = {
   'image/jpeg': { kind: 'image', extensions: ['jpg', 'jpeg'], objectExtension: 'jpg' },
   'image/png': { kind: 'image', extensions: ['png'], objectExtension: 'png' },
   'image/webp': { kind: 'image', extensions: ['webp'], objectExtension: 'webp' },
+  'audio/mpeg': { kind: 'audio', extensions: ['mp3'], objectExtension: 'mp3' },
+  'audio/wav': { kind: 'audio', extensions: ['wav'], objectExtension: 'wav' },
+  'audio/mp4': { kind: 'audio', extensions: ['m4a'], objectExtension: 'm4a' },
+  'audio/aac': { kind: 'audio', extensions: ['aac'], objectExtension: 'aac' },
 };
 
 export const assetContentTypes = Object.keys(assetContentTypeRules) as AssetContentType[];

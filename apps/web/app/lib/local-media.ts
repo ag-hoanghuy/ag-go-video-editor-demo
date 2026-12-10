@@ -44,10 +44,25 @@ const mediaContentTypesByExtension: Record<string, AssetContentType> = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+};
+
+// Trình duyệt/hệ điều hành báo kiểu âm thanh bằng nhiều tên khác nhau cho cùng một định dạng.
+const contentTypeAliases: Record<string, AssetContentType> = {
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-wav': 'audio/wav',
+  'audio/wave': 'audio/wav',
+  'audio/vnd.wave': 'audio/wav',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
+  'audio/x-aac': 'audio/aac',
 };
 
 export const mediaFileAccept =
-  'video/mp4,video/quicktime,image/jpeg,image/png,image/webp,.mp4,.mov,.jpg,.jpeg,.png,.webp';
+  'video/mp4,video/quicktime,image/jpeg,image/png,image/webp,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac,.mp4,.mov,.jpg,.jpeg,.png,.webp,.mp3,.wav,.m4a,.aac';
 
 const thumbnailWidth = 320;
 const thumbnailQuality = 0.82;
@@ -133,8 +148,10 @@ export function getMediaContentType(file: File): AssetContentType | null {
   const extension = file.name.split('.').at(-1)?.toLowerCase() ?? '';
   const contentType = mediaContentTypesByExtension[extension] ?? null;
 
+  const reportedType = contentTypeAliases[file.type] ?? file.type;
+
   // Một số hệ điều hành để trống file.type; khi có thì phải khớp với đuôi tệp.
-  return contentType && (file.type === '' || file.type === contentType) ? contentType : null;
+  return contentType && (file.type === '' || reportedType === contentType) ? contentType : null;
 }
 
 const interruptedUploadMessage = 'Tải lên chưa xong. Chọn lại đúng tệp này để tải tiếp.';
@@ -143,7 +160,8 @@ const failedUploadMessage = 'Tệp tải lên không hợp lệ. Hãy xóa và t
 export function createLibraryMediaItem(asset: AssetResponse): LocalMediaItem {
   const contentUrl = asset.contentUrl ?? '';
   const isReady = asset.status === 'ready' && contentUrl !== '';
-  const thumbnailUrl = asset.kind === 'image' ? contentUrl : asset.thumbnailUrl;
+  const thumbnailUrl =
+    asset.kind === 'image' ? contentUrl : asset.kind === 'audio' ? null : asset.thumbnailUrl;
   // Máy chủ đã có thời lượng và thumbnail thì không cần mở video trong trình duyệt để tạo lại.
   const needsBrowserProcessing =
     asset.kind === 'video' && (asset.durationSeconds === null || !asset.thumbnailUrl);
@@ -173,7 +191,11 @@ export function createLibraryMediaItem(asset: AssetResponse): LocalMediaItem {
 }
 
 export function getMediaKind(contentType: AssetContentType): AssetKind {
-  return contentType.startsWith('image/') ? 'image' : 'video';
+  if (contentType.startsWith('image/')) {
+    return 'image';
+  }
+
+  return contentType.startsWith('audio/') ? 'audio' : 'video';
 }
 
 export function isAbortError(error: unknown): boolean {

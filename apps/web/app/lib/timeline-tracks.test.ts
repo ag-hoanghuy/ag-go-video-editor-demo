@@ -309,3 +309,108 @@ describe('clip chữ và thuộc tính', () => {
     expect(tracks[1]?.clips[1]?.transform).toBeUndefined();
   });
 });
+
+describe('track âm thanh', () => {
+  const music = (id: string, start: number, duration: number): TimelineClip =>
+    clip(id, start, 0, duration, 'audio');
+
+  it('nhạc thả ở đâu ngoài track âm thanh cũng tạo track âm thanh mới', () => {
+    const fromMain = addTimelineClip(
+      sampleTracks(),
+      music('m', 0, 30),
+      { kind: 'main', index: 0 },
+      'm1',
+    );
+    const fromOverlay = addTimelineClip(
+      sampleTracks(),
+      music('m', 0, 30),
+      { kind: 'track', trackId: 'overlay', start: 3 },
+      'm1',
+    );
+
+    expect(fromMain[2]).toMatchObject({ id: 'm1', kind: 'audio', clips: [{ id: 'm', start: 0 }] });
+    expect(fromMain[0]?.clips.map((item) => item.id)).toEqual(['a', 'b']);
+    expect(fromOverlay[2]).toMatchObject({ id: 'm1', kind: 'audio', clips: [{ start: 3 }] });
+  });
+
+  it('nhạc vào track âm thanh có sẵn; chỗ đã có nhạc thì tạo track âm thanh mới ngay dưới', () => {
+    const withMusic = addTimelineClip(
+      sampleTracks(),
+      music('m', 0, 10),
+      { kind: 'new-audio-track', start: 0 },
+      'music',
+    );
+    const placed = addTimelineClip(
+      withMusic,
+      music('n', 12, 5),
+      { kind: 'track', trackId: 'music', start: 12 },
+      'other',
+    );
+    const overlapping = addTimelineClip(
+      withMusic,
+      music('n', 5, 5),
+      { kind: 'track', trackId: 'music', start: 5 },
+      'other',
+    );
+
+    expect(starts(placed[2])).toEqual([
+      ['m', 0],
+      ['n', 12],
+    ]);
+    expect(overlapping.map((track) => [track.id, track.kind])).toEqual([
+      [mainTimelineTrackId, undefined],
+      ['overlay', undefined],
+      ['music', 'audio'],
+      ['other', 'audio'],
+    ]);
+  });
+
+  it('video, ảnh, chữ thả vào track âm thanh thì thành track hình mới', () => {
+    const withMusic = addTimelineClip(
+      sampleTracks(),
+      music('m', 0, 10),
+      { kind: 'new-audio-track', start: 0 },
+      'music',
+    );
+    const next = addTimelineClip(
+      withMusic,
+      clip('v', 0, 0, 3),
+      { kind: 'track', trackId: 'music', start: 4 },
+      'visual',
+    );
+
+    expect(next.find((track) => track.id === 'visual')).toMatchObject({
+      clips: [{ id: 'v', start: 4 }],
+    });
+    expect(next.find((track) => track.id === 'visual')?.kind).toBeUndefined();
+    expect(next.find((track) => track.id === 'music')?.clips.map((item) => item.id)).toEqual(['m']);
+  });
+
+  it('tách clip thì nửa trái giữ fade in, nửa phải giữ fade out; âm lượng giữ cho cả hai', () => {
+    const withFades: TimelineTrack[] = [
+      { id: mainTimelineTrackId, clips: [], muted: false },
+      {
+        id: 'music',
+        kind: 'audio',
+        muted: false,
+        clips: [{ ...music('m', 0, 20), volume: 0.6, fadeIn: 2, fadeOut: 3 }],
+      },
+    ];
+    const split = splitTimelineTrackClip(withFades, 'm', 8, 'left', 'right');
+
+    expect(split?.[1]?.clips).toEqual([
+      expect.objectContaining({ id: 'left', volume: 0.6, fadeIn: 2, fadeOut: undefined }),
+      expect.objectContaining({ id: 'right', volume: 0.6, fadeIn: undefined, fadeOut: 3 }),
+    ]);
+  });
+
+  it('đoạn phát của track chính mang theo âm lượng và fade để bộ phát áp dụng', () => {
+    const tracks = updateTimelineClip(sampleTracks(), 'a', { volume: 0.5, fadeOut: 1 });
+
+    expect(getMainTrackPlaybackSegments(tracks)[0]).toMatchObject({
+      clipId: 'a',
+      volume: 0.5,
+      fadeOut: 1,
+    });
+  });
+});

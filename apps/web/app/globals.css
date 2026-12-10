@@ -1809,3 +1809,48 @@ video:focus-visible,
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
 }
+
+/* Track âm thanh nằm dưới track chính; clip nhạc màu xanh lá như CapCut. */
+.timeline-new-audio-track-header {
+  height: 28px;
+  margin-top: 6px;
+}
+
+.timeline-new-audio-track-zone {
+  margin-top: 6px;
+}
+
+.timeline-clip-audio .timeline-clip-visual {
+  border-color: #2f9a6a;
+  background: #1d6b4a;
+}
+
+.timeline-clip-audio .timeline-clip-visual::after {
+  display: none;
+}
+
+.timeline-clip-audio .timeline-clip-copy svg {
+  flex: 0 0 auto;
+  color: #ffffff;
+}
+
+/* Mục Âm thanh trên bảng thuộc tính (clip video và clip nhạc). */
+.properties-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.properties-section .panel-kicker {
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.properties-number.ant-input-number-affix-wrapper {
+  width: 100%;
+}
+
+.properties-hint {
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+}

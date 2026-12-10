@@ -75,6 +75,7 @@ const videoProbe: MediaProbeResult = {
   width: 1920,
   height: 1080,
   videoCodec: 'h264',
+  hasAudio: true,
 };
 
 function setup(
@@ -249,7 +250,13 @@ describe('AssetUploadsService.complete', () => {
   it('ảnh hợp lệ không cần thời lượng', async () => {
     const context = setup({
       objectSize: 2048,
-      probe: async () => ({ durationSeconds: null, width: 800, height: 600, videoCodec: 'png' }),
+      probe: async () => ({
+        durationSeconds: null,
+        width: 800,
+        height: 600,
+        videoCodec: 'png',
+        hasAudio: false,
+      }),
     });
     const session = await context.service.createSession({
       filename: 'banner.png',
@@ -264,5 +271,51 @@ describe('AssetUploadsService.complete', () => {
       durationSeconds: null,
       videoCodec: null,
     });
+  });
+
+  it('âm thanh cần có tiếng và thời lượng; ảnh bìa trong MP3 không tính kích thước', async () => {
+    const audio = {
+      filename: 'nhac-nen.mp3',
+      contentType: 'audio/mpeg' as const,
+      sizeBytes: 4096,
+      fingerprint: 'nhac-nen.mp3:4096:1',
+    };
+    const context = setup({
+      objectSize: 4096,
+      probe: async () => ({
+        durationSeconds: 42.5,
+        width: 600,
+        height: 600,
+        videoCodec: 'mjpeg',
+        hasAudio: true,
+      }),
+    });
+    const session = await context.service.createSession(audio);
+
+    await expect(context.service.complete(session.assetId)).resolves.toMatchObject({
+      kind: 'audio',
+      status: 'ready',
+      durationSeconds: 42.5,
+      width: null,
+      height: null,
+      videoCodec: null,
+      contentUrl: `${signedUrl}&key=video-editor-demo/assets/${session.assetId}/original.mp3`,
+    });
+
+    const silent = setup({
+      objectSize: 4096,
+      probe: async () => ({
+        durationSeconds: 10,
+        width: 600,
+        height: 600,
+        videoCodec: 'mjpeg',
+        hasAudio: false,
+      }),
+    });
+    const silentSession = await silent.service.createSession(audio);
+
+    await expect(silent.service.complete(silentSession.assetId)).rejects.toThrow(
+      BadRequestException,
+    );
   });
 });

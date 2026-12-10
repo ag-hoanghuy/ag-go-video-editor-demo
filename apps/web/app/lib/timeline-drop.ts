@@ -1,6 +1,7 @@
 import { getTimelineClipDuration, snapTimelineTime } from './timeline';
 import {
   canPlaceTimelineClip,
+  isAudioTimelineTrack,
   type TimelineDropTarget,
   type TimelineTrack,
 } from './timeline-tracks';
@@ -17,12 +18,15 @@ export interface TimelineDragSubject {
   duration: number;
   // Khoảng cách (giây) từ mép trái clip tới chỗ chuột nắm, để clip không nhảy khi bắt đầu kéo.
   grabOffset: number;
+  // Nhạc chỉ vào track âm thanh; video/ảnh/chữ không vào track âm thanh.
+  isAudio: boolean;
 }
 
 export type TimelineDropPreview =
   | { kind: 'main'; index: number; time: number }
   | { kind: 'track'; trackId: string; start: number; duration: number; createsTrack: boolean }
-  | { kind: 'new-track'; start: number; duration: number };
+  | { kind: 'new-track'; start: number; duration: number }
+  | { kind: 'new-audio-track'; start: number; duration: number };
 
 export interface ResolveTimelineDropOptions {
   tracks: readonly TimelineTrack[];
@@ -89,12 +93,22 @@ export function resolveTimelineDrop(
     options.snapThresholdSeconds,
   );
 
+  const lane = findLane(options.lanes, options.pointerY);
+  const laneTrackIndex = lane ? tracks.findIndex((track) => track.id === lane.trackId) : -1;
+  const laneTrack = tracks[laneTrackIndex];
+  const isAudioLane = laneTrack !== undefined && isAudioTimelineTrack(laneTrack);
+
+  // Nhạc thả ngoài track âm thanh thì tạo track âm thanh mới dưới track chính.
+  if (subject.isAudio && (!isAudioLane || options.pointerY <= options.newTrackZoneBottom)) {
+    return { kind: 'new-audio-track', start: Math.max(0, start), duration: subject.duration };
+  }
+
   if (options.pointerY <= options.newTrackZoneBottom) {
     return { kind: 'new-track', start: Math.max(0, start), duration: subject.duration };
   }
 
-  const lane = findLane(options.lanes, options.pointerY);
-  const trackIndex = lane ? tracks.findIndex((track) => track.id === lane.trackId) : -1;
+  // Video/ảnh/chữ rơi xuống vùng track âm thanh thì coi như thả vào track chính ngay phía trên.
+  const trackIndex = isAudioLane && !subject.isAudio ? 0 : laneTrackIndex;
   const track = tracks[trackIndex];
 
   if (!track) {
@@ -141,7 +155,9 @@ export function toTimelineDropTarget(preview: TimelineDropPreview): TimelineDrop
     return { kind: 'main', index: preview.index };
   }
 
-  return preview.kind === 'track'
-    ? { kind: 'track', trackId: preview.trackId, start: preview.start }
-    : { kind: 'new-track', start: preview.start };
+  if (preview.kind === 'track') {
+    return { kind: 'track', trackId: preview.trackId, start: preview.start };
+  }
+
+  return { kind: preview.kind, start: preview.start };
 }

@@ -136,3 +136,55 @@ describe('getProjectSaveKey', () => {
     expect(getProjectSaveKey('A', timeline)).not.toBe(getProjectSaveKey('B', timeline));
   });
 });
+
+describe('âm thanh', () => {
+  it('lưu track âm thanh, âm lượng và fade; mở lại y nguyên', () => {
+    const withMusic: TimelineTrack[] = [
+      {
+        ...tracks[0]!,
+        clips: [{ ...tracks[0]!.clips[0]!, volume: 0.5, fadeIn: 1 }],
+      },
+      {
+        id: 'music',
+        kind: 'audio',
+        muted: false,
+        clips: [
+          {
+            id: 'm1',
+            mediaId: 'asset-3',
+            kind: 'audio',
+            start: 0,
+            trimStart: 5,
+            trimEnd: 35,
+            volume: 0.8,
+            fadeIn: 2,
+            fadeOut: 3,
+          },
+        ],
+      },
+    ];
+    const timeline = toProjectTimeline(withMusic, [media('local-1', 'asset-1')], canvas)!;
+
+    expect(timeline.tracks[0]?.clips[0]).toMatchObject({ volume: 0.5, fadeIn: 1 });
+    expect(timeline.tracks[0]?.clips[0]).not.toHaveProperty('fadeOut');
+    expect(timeline.tracks[1]).toEqual({
+      id: 'music',
+      kind: 'audio',
+      muted: false,
+      clips: [
+        {
+          id: 'm1',
+          kind: 'audio',
+          assetId: 'asset-3',
+          start: 0,
+          trimStart: 5,
+          trimEnd: 35,
+          volume: 0.8,
+          fadeIn: 2,
+          fadeOut: 3,
+        },
+      ],
+    });
+    expect(fromProjectTimeline(timeline).tracks[1]).toEqual(withMusic[1]);
+  });
+});

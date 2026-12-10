@@ -25,6 +25,9 @@ export function toProjectTimeline(
       trimStart: clip.trimStart,
       trimEnd: clip.trimEnd,
       ...(clip.transform ? { transform: clip.transform } : {}),
+      ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+      ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}),
+      ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}),
     };
 
     if (clip.kind === 'text') {
@@ -45,6 +48,7 @@ export function toProjectTimeline(
     canvas,
     tracks: tracks.map((track) => ({
       id: track.id,
+      ...(track.kind ? { kind: track.kind } : {}),
       muted: track.muted,
       clips: track.clips.map(toProjectClip),
     })),
@@ -63,6 +67,9 @@ function fromProjectClip(clip: ProjectTimelineClip): TimelineClip {
     trimEnd: clip.trimEnd,
     ...(clip.transform ? { transform: clip.transform } : {}),
     ...(clip.text ? { text: clip.text } : {}),
+    ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+    ...(clip.fadeIn !== undefined ? { fadeIn: clip.fadeIn } : {}),
+    ...(clip.fadeOut !== undefined ? { fadeOut: clip.fadeOut } : {}),
   };
 }
 
@@ -71,8 +78,9 @@ export function fromProjectTimeline(timeline: ProjectTimeline): {
   tracks: TimelineTrack[];
   canvas: ProjectCanvas;
 } {
-  const tracks = timeline.tracks.map((track) => ({
+  const tracks = timeline.tracks.map((track): TimelineTrack => ({
     id: track.id,
+    ...(track.kind ? { kind: track.kind } : {}),
     muted: track.muted,
     clips: track.clips.map(fromProjectClip),
   }));

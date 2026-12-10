@@ -10,6 +10,7 @@ import {
 const assets = new Map<string, RenderSourceAsset>([
   ['video', { id: 'video', kind: 'video' }],
   ['image', { id: 'image', kind: 'image' }],
+  ['music', { id: 'music', kind: 'audio' }],
 ]);
 
 describe('toRenderPlan', () => {
@@ -56,6 +57,7 @@ describe('toRenderPlan', () => {
         duration: 3,
         sourceStart: 1.5,
         transform: { scale: 1, x: 0, y: 0 },
+        audio: { volume: 1, fadeIn: 0, fadeOut: 0 },
       },
       {
         type: 'media',
@@ -65,6 +67,7 @@ describe('toRenderPlan', () => {
         duration: 2,
         sourceStart: 0,
         transform: { scale: 1, x: 0, y: 0 },
+        audio: { volume: 1, fadeIn: 0, fadeOut: 0 },
       },
     ]);
     expect(plan.tracks[1]).toMatchObject({ muted: true, layers: [{ type: 'text', start: 4 }] });
@@ -123,6 +126,67 @@ describe('toRenderPlan', () => {
     expect(() => toRenderPlan(missing, assets, 1080)).toThrow(RenderPlanError);
     expect(() => toRenderPlan(missing, assets, 1080)).toThrow(/đã bị xóa/);
     expect(() => toRenderPlan({ tracks: [] }, assets, 1080)).toThrow(/chưa có clip/);
+  });
+
+  it('clip âm thanh thành lớp tiếng; âm lượng kẹp 0..1, fade không quá nửa độ dài clip', () => {
+    const plan = toRenderPlan(
+      {
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: 'video',
+                start: 0,
+                trimStart: 0,
+                trimEnd: 4,
+                volume: 0.3,
+                fadeOut: 9,
+              },
+            ],
+          },
+          {
+            id: 'music',
+            kind: 'audio',
+            muted: false,
+            clips: [
+              {
+                id: 'm',
+                kind: 'audio',
+                assetId: 'music',
+                start: 2,
+                trimStart: 5,
+                trimEnd: 15,
+                volume: 0.8,
+                fadeIn: 1.5,
+              },
+            ],
+          },
+        ],
+      },
+      assets,
+      1080,
+    );
+
+    expect(plan.durationSeconds).toBe(12);
+    expect(plan.assetIds).toEqual(['video', 'music']);
+    expect(plan.tracks[0]?.layers[0]).toMatchObject({
+      type: 'media',
+      audio: { volume: 0.3, fadeIn: 0, fadeOut: 2 },
+    });
+    expect(plan.tracks[1]?.layers).toEqual([
+      {
+        type: 'audio',
+        assetId: 'music',
+        start: 2,
+        duration: 10,
+        sourceStart: 5,
+        audio: { volume: 0.8, fadeIn: 1.5, fadeOut: 0 },
+      },
+    ]);
   });
 
   it('720p thu cạnh ngắn về 720 (số chẵn), không phóng to khung nhỏ', () => {

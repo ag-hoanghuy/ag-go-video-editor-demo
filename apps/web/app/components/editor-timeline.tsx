@@ -57,6 +57,7 @@ import {
   getTimelineMoveSnapTargets,
   getTimelineTracksDuration,
   getTimelineTrimSnapTargets,
+  isAudioTimelineTrack,
   type TimelineDropTarget,
   type TimelineTrack,
 } from '../lib/timeline-tracks';
@@ -237,8 +238,12 @@ export function EditorTimeline({
   }, []);
   const timelineDuration = getTimelineTracksDuration(tracks);
   const hasClips = getAllTimelineClips(tracks).length > 0;
-  // Track cao nhất vẽ trên cùng như CapCut; track chính luôn ở dưới.
-  const displayTracks = tracks.map((track, index) => ({ track, index })).reverse();
+  // Như CapCut: track hình cao nhất vẽ trên cùng, track chính ở dưới, các track âm thanh nằm dưới cùng.
+  const indexedTracks = tracks.map((track, index) => ({ track, index }));
+  const displayTracks = [
+    ...indexedTracks.filter(({ track }) => !isAudioTimelineTrack(track)).reverse(),
+    ...indexedTracks.filter(({ track }) => isAudioTimelineTrack(track)),
+  ];
   const fitPixelsPerSecond = getTimelineFitPixelsPerSecond(
     hasClips ? timelineDuration : emptyTimelineDuration,
     availableWidth,
@@ -465,7 +470,7 @@ export function EditorTimeline({
       dragSessionRef.current = {
         type: 'media',
         id: data.mediaId,
-        subject: { clipId: null, duration, grabOffset: 0 },
+        subject: { clipId: null, duration, grabOffset: 0, isAudio: media?.kind === 'audio' },
         activatorX: activator.clientX,
         activatorY: activator.clientY,
       };
@@ -482,6 +487,7 @@ export function EditorTimeline({
           clipId: clip.id,
           duration: getTimelineClipDuration(clip),
           grabOffset: getContentXAtClientX(activator.clientX) / pixelsPerSecond - clip.start,
+          isAudio: clip.kind === 'audio',
         },
         activatorX: activator.clientX,
         activatorY: activator.clientY,
@@ -642,7 +648,9 @@ export function EditorTimeline({
             {displayTracks.map(({ track, index }) => (
               <div
                 key={track.id}
-                className={`timeline-track-header${index === 0 ? ' timeline-track-header-main' : ''}`}
+                className={`timeline-track-header${index === 0 ? ' timeline-track-header-main' : ''}${
+                  isAudioTimelineTrack(track) ? ' timeline-track-header-audio' : ''
+                }`}
               >
                 <Button
                   className={`timeline-track-mute${track.muted ? ' timeline-track-mute-active' : ''}`}
@@ -656,6 +664,7 @@ export function EditorTimeline({
                 />
               </div>
             ))}
+            <div className="timeline-new-audio-track-header" aria-hidden="true" />
           </div>
         </div>
         <div
@@ -695,6 +704,8 @@ export function EditorTimeline({
                 key={track.id}
                 ref={attachLane(track.id)}
                 className={`timeline-lane${index === 0 ? ' timeline-lane-main' : ''}${
+                  isAudioTimelineTrack(track) ? ' timeline-lane-audio' : ''
+                }${
                   dropPreview?.kind === 'track' && dropPreview.trackId === track.id
                     ? ' timeline-lane-over'
                     : ''
@@ -746,6 +757,16 @@ export function EditorTimeline({
                   : null}
               </div>
             ))}
+            {/* Vùng thả nhạc: thả nhạc ngoài track âm thanh có sẵn thì tạo track âm thanh mới ở đây. */}
+            <div
+              className={`timeline-new-track-zone timeline-new-audio-track-zone${
+                dropPreview?.kind === 'new-audio-track' ? ' timeline-new-track-zone-over' : ''
+              }`}
+            >
+              {dropPreview?.kind === 'new-audio-track'
+                ? renderDropGhost(dropPreview.start, dropPreview.duration, false)
+                : null}
+            </div>
             {hasClips ? (
               <TimelinePlayhead
                 currentTime={currentTimelineTime}

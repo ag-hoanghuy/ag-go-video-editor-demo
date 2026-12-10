@@ -6,6 +6,7 @@ import type {
   ProjectTimeline,
   ProjectTimelineClip,
   ProjectTimelineTrack,
+  ProjectTrackKind,
   SaveProjectRequest,
 } from '@ag-go-video-editor/shared';
 import { Type } from 'class-transformer';
@@ -29,7 +30,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-const projectClipKinds: ProjectClipKind[] = ['video', 'image', 'text'];
+const projectClipKinds: ProjectClipKind[] = ['video', 'image', 'text', 'audio'];
+const projectTrackKinds: ProjectTrackKind[] = ['audio'];
+// Fade dài nhất cho phép, khớp giới hạn trên bảng thuộc tính.
+const maximumFadeSeconds = 10;
 const finiteNumber = { allowInfinity: false, allowNaN: false };
 
 export class ProjectClipTransformDto implements ProjectClipTransform {
@@ -89,7 +93,7 @@ export class ProjectTimelineClipDto implements ProjectTimelineClip {
   @MaxLength(64, { message: 'id của clip không được vượt quá 64 ký tự.' })
   id!: string;
 
-  @IsIn(projectClipKinds, { message: 'kind của clip phải là video, image hoặc text.' })
+  @IsIn(projectClipKinds, { message: 'kind của clip phải là video, image, text hoặc audio.' })
   kind!: ProjectClipKind;
 
   // Clip chữ không gắn tệp trong thư viện.
@@ -119,6 +123,24 @@ export class ProjectTimelineClipDto implements ProjectTimelineClip {
   @ValidateNested()
   @Type(() => ProjectTextStyleDto)
   text?: ProjectTextStyleDto;
+
+  @IsOptional()
+  @IsNumber(finiteNumber, { message: 'volume phải là số.' })
+  @Min(0, { message: 'Âm lượng không được âm.' })
+  @Max(1, { message: 'Âm lượng tối đa là 100%.' })
+  volume?: number;
+
+  @IsOptional()
+  @IsNumber(finiteNumber, { message: 'fadeIn phải là số.' })
+  @Min(0, { message: 'Fade in không được âm.' })
+  @Max(maximumFadeSeconds, { message: `Fade in tối đa ${maximumFadeSeconds} giây.` })
+  fadeIn?: number;
+
+  @IsOptional()
+  @IsNumber(finiteNumber, { message: 'fadeOut phải là số.' })
+  @Min(0, { message: 'Fade out không được âm.' })
+  @Max(maximumFadeSeconds, { message: `Fade out tối đa ${maximumFadeSeconds} giây.` })
+  fadeOut?: number;
 }
 
 export class ProjectTimelineTrackDto implements ProjectTimelineTrack {
@@ -126,6 +148,10 @@ export class ProjectTimelineTrackDto implements ProjectTimelineTrack {
   @MinLength(1, { message: 'id của track không được để trống.' })
   @MaxLength(64, { message: 'id của track không được vượt quá 64 ký tự.' })
   id!: string;
+
+  @IsOptional()
+  @IsIn(projectTrackKinds, { message: 'kind của track chỉ có thể là audio.' })
+  kind?: ProjectTrackKind;
 
   @IsBoolean({ message: 'muted phải là true hoặc false.' })
   muted!: boolean;

@@ -55,6 +55,7 @@ export interface MediaProbeResult {
   width: number | null;
   height: number | null;
   videoCodec: string | null;
+  hasAudio: boolean;
 }
 
 export interface MediaAudioInfo {
@@ -129,6 +130,7 @@ export class FfmpegService {
       width: parsePositiveNumber(videoStream?.width),
       height: parsePositiveNumber(videoStream?.height),
       videoCodec: videoStream?.codec_name ?? null,
+      hasAudio: output.streams?.some((stream) => stream.codec_type === 'audio') ?? false,
     };
   }
 

@@ -45,6 +45,10 @@ function isOptionalTransform(value: unknown): boolean {
   );
 }
 
+function isOptionalNumber(value: unknown): boolean {
+  return value === undefined || typeof value === 'number';
+}
+
 function isProjectClip(clip: unknown): boolean {
   if (
     !isRecord(clip) ||
@@ -52,15 +56,19 @@ function isProjectClip(clip: unknown): boolean {
     typeof clip.start !== 'number' ||
     typeof clip.trimStart !== 'number' ||
     typeof clip.trimEnd !== 'number' ||
-    !isOptionalTransform(clip.transform)
+    !isOptionalTransform(clip.transform) ||
+    !isOptionalNumber(clip.volume) ||
+    !isOptionalNumber(clip.fadeIn) ||
+    !isOptionalNumber(clip.fadeOut)
   ) {
     return false;
   }
 
-  // Clip chữ không có tệp; video/ảnh phải trỏ tới asset.
+  // Clip chữ không có tệp; video/ảnh/âm thanh phải trỏ tới asset.
   return clip.kind === 'text'
     ? isRecord(clip.text) && typeof clip.text.content === 'string'
-    : (clip.kind === 'video' || clip.kind === 'image') && typeof clip.assetId === 'string';
+    : (clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'audio') &&
+        typeof clip.assetId === 'string';
 }
 
 function isProjectTimeline(value: unknown): value is ProjectTimeline {
@@ -75,6 +83,7 @@ function isProjectTimeline(value: unknown): value is ProjectTimeline {
       (track) =>
         isRecord(track) &&
         typeof track.id === 'string' &&
+        (track.kind === undefined || track.kind === 'audio') &&
         typeof track.muted === 'boolean' &&
         Array.isArray(track.clips) &&
         track.clips.every(isProjectClip),

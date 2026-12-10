@@ -9,7 +9,7 @@ export class CreateAssetUploadSessionDto implements CreateAssetUploadSessionRequ
   filename!: string;
 
   @IsIn(assetContentTypes, {
-    message: 'Chỉ hỗ trợ video MP4/MOV và ảnh JPG/PNG/WebP.',
+    message: 'Chỉ hỗ trợ video MP4/MOV, ảnh JPG/PNG/WebP và âm thanh MP3/WAV/M4A/AAC.',
   })
   contentType!: AssetContentType;
 

@@ -299,11 +299,14 @@ export class AssetUploadsService {
       probe = null;
     }
 
+    // Tệp âm thanh có thể kèm ảnh bìa (luồng hình) nên chỉ cần có tiếng và thời lượng.
     const isValid =
       probe !== null &&
-      probe.width !== null &&
-      probe.height !== null &&
-      (asset.kind === 'image' || probe.durationSeconds !== null);
+      (asset.kind === 'audio'
+        ? probe.hasAudio && probe.durationSeconds !== null
+        : probe.width !== null &&
+          probe.height !== null &&
+          (asset.kind === 'image' || probe.durationSeconds !== null));
 
     if (!probe || !isValid) {
       asset.status = 'failed';
@@ -312,9 +315,9 @@ export class AssetUploadsService {
     }
 
     asset.status = 'ready';
-    asset.durationSeconds = asset.kind === 'video' ? probe.durationSeconds : null;
-    asset.width = probe.width;
-    asset.height = probe.height;
+    asset.durationSeconds = asset.kind === 'image' ? null : probe.durationSeconds;
+    asset.width = asset.kind === 'audio' ? null : probe.width;
+    asset.height = asset.kind === 'audio' ? null : probe.height;
     asset.videoCodec = asset.kind === 'video' ? probe.videoCodec : null;
     await this.assets.save(asset);
   }
