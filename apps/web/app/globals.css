@@ -19,6 +19,7 @@
   --danger: var(--ant-color-error, #dc4446);
   --warning: var(--ant-color-warning, #d89614);
   --font-mono: 'SFMono-Regular', Consolas, monospace;
+  --playhead-idle: #000000;
 
   color-scheme: dark;
   font-family:
@@ -772,8 +773,13 @@ video:focus-visible,
   flex-direction: column;
   gap: 4px;
   padding: 6px 4px;
-  background: var(--surface-control);
+  background: #000000;
   color: var(--text-secondary);
+}
+
+.canvas-ratio-button.ant-btn:not(:disabled):hover {
+  background: #000000;
+  color: var(--text-primary);
 }
 
 .canvas-ratio-button-label {
@@ -801,7 +807,7 @@ video:focus-visible,
   border-radius: 3px;
 }
 
-.ratio-shape-original {
+.ratio-shape-dashed {
   border-style: dashed;
 }
 
@@ -1573,6 +1579,20 @@ video:focus-visible,
   filter: drop-shadow(0 1px 3px rgb(0 0 0 / 55%));
 }
 
+/* Ruột mũi tên đen khi chưa kéo, viền trắng giữ nguyên; đang kéo thì cả mũi tên trắng. */
+.timeline-playhead-handle::after {
+  position: absolute;
+  top: 4.5px;
+  left: 50%;
+  width: 9px;
+  height: 13px;
+  transform: translateX(-50%);
+  border-radius: 2px 2px 0 0;
+  background: var(--playhead-idle);
+  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
+  content: '';
+}
+
 .timeline-playhead-line {
   position: absolute;
   top: 18px;
@@ -1581,12 +1601,27 @@ video:focus-visible,
   width: 1px;
   background: #ffffff;
   box-shadow: 0 0 2px rgb(0 0 0 / 60%);
-  pointer-events: none;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
 }
 
-.timeline-playhead-scrubbing .timeline-playhead-handle::before,
+/* Vùng bấm rộng hơn nét 1px để bấm vào chỗ nào trên đường dọc cũng kéo được. */
+.timeline-playhead-line::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 9px;
+  content: '';
+}
+
+.timeline-playhead-scrubbing .timeline-playhead-handle::after {
+  background: #ffffff;
+}
+
 .timeline-playhead-scrubbing .timeline-playhead-line {
-  background: var(--accent);
+  cursor: ew-resize;
 }
 
 .timeline-playhead-scrubbing .timeline-playhead-handle {

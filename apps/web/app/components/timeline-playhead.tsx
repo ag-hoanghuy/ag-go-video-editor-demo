@@ -1,4 +1,9 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { formatTimelineTime } from '../lib/timeline';
 
 interface TimelinePlayheadProps {
@@ -22,7 +27,7 @@ export function TimelinePlayhead({
   const pointerOffsetXRef = useRef(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
 
-  const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const handlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (!event.isPrimary || event.button !== 0) {
       return;
     }
@@ -37,7 +42,7 @@ export function TimelinePlayhead({
     setIsScrubbing(true);
   };
 
-  const handlePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     if (activePointerIdRef.current !== event.pointerId) {
       return;
     }
@@ -47,7 +52,7 @@ export function TimelinePlayhead({
     onScrubMove(event.clientX - pointerOffsetXRef.current);
   };
 
-  const finishScrubbing = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const finishScrubbing = (event: ReactPointerEvent<HTMLElement>) => {
     if (activePointerIdRef.current !== event.pointerId) {
       return;
     }
@@ -66,7 +71,7 @@ export function TimelinePlayhead({
     setIsScrubbing(false);
   };
 
-  const cancelScrubbing = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const cancelScrubbing = (event: ReactPointerEvent<HTMLElement>) => {
     if (activePointerIdRef.current !== event.pointerId) {
       return;
     }
@@ -84,13 +89,26 @@ export function TimelinePlayhead({
     setIsScrubbing(false);
   };
 
-  const handleLostPointerCapture = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const handleLostPointerCapture = (event: ReactPointerEvent<HTMLElement>) => {
     if (activePointerIdRef.current === event.pointerId) {
       activePointerIdRef.current = null;
       pointerOffsetXRef.current = 0;
       onScrubCancel();
       setIsScrubbing(false);
     }
+  };
+
+  // Tay nắm và cả đường dọc đều kéo được; bấm không làm timeline bên dưới nhận click (chọn clip, tua).
+  const dragHandlers = {
+    onClick: (event: ReactMouseEvent<HTMLElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    onPointerDown: handlePointerDown,
+    onPointerMove: handlePointerMove,
+    onPointerUp: finishScrubbing,
+    onPointerCancel: cancelScrubbing,
+    onLostPointerCapture: handleLostPointerCapture,
   };
 
   return (
@@ -102,17 +120,9 @@ export function TimelinePlayhead({
         className="timeline-playhead-handle"
         type="button"
         aria-label={`Đầu phát tại ${formatTimelineTime(currentTime)}`}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-        }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishScrubbing}
-        onPointerCancel={cancelScrubbing}
-        onLostPointerCapture={handleLostPointerCapture}
+        {...dragHandlers}
       />
-      <span className="timeline-playhead-line" aria-hidden="true" />
+      <span className="timeline-playhead-line" aria-hidden="true" {...dragHandlers} />
     </div>
   );
 }

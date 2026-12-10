@@ -7,13 +7,13 @@ const originalKey = 'original';
 const shapeBox = { width: 20, height: 16 };
 
 // Hình chữ nhật nhỏ đúng tỉ lệ khung để nhìn là biết ngang hay dọc.
-function RatioShape({ canvas, isOriginal }: { canvas: ProjectCanvas; isOriginal?: boolean }) {
+function RatioShape({ canvas, dashed }: { canvas: ProjectCanvas; dashed?: boolean }) {
   const scale = Math.min(shapeBox.width / canvas.width, shapeBox.height / canvas.height);
 
   return (
     <span className="ratio-shape-box" aria-hidden="true">
       <span
-        className={`ratio-shape${isOriginal ? ' ratio-shape-original' : ''}`}
+        className={`ratio-shape${dashed ? ' ratio-shape-dashed' : ''}`}
         style={{ width: canvas.width * scale, height: canvas.height * scale }}
       />
     </span>
@@ -54,7 +54,7 @@ export function CanvasRatioMenu({
     {
       key: originalKey,
       disabled: originalCanvas === null,
-      icon: <RatioShape canvas={originalCanvas ?? { width: 1, height: 1 }} isOriginal />,
+      icon: <RatioShape canvas={originalCanvas ?? { width: 1, height: 1 }} dashed />,
       label: (
         <RatioLabel
           title="Tỷ lệ khung hình gốc"
@@ -96,7 +96,7 @@ export function CanvasRatioMenu({
         aria-label={`Tỉ lệ khung hình: ${currentLabel}`}
         title={`Tỉ lệ khung hình: ${currentLabel} (${canvas.width}×${canvas.height})`}
       >
-        <RatioShape canvas={canvas} isOriginal={isOriginal} />
+        <RatioShape canvas={canvas} dashed />
         <span className="canvas-ratio-button-label">Tỷ lệ khung hình</span>
       </Button>
     </Dropdown>
