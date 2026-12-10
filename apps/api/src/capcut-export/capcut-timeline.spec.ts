@@ -1,11 +1,6 @@
 import type { ProjectTimeline } from '@ag-go-video-editor/shared';
 import { describe, expect, it } from 'vitest';
-import {
-  toCapcutMediaFile,
-  toCapcutProjectName,
-  toCapcutTimeline,
-  type CapcutSourceAsset,
-} from './capcut-timeline';
+import { toCapcutTimeline, type CapcutSourceAsset } from './capcut-timeline';
 import { CapcutExportError, validateTimeline } from './core';
 
 const projectId = '5cbf2d54-14d9-43a0-9a7c-4739c0570243';
@@ -30,26 +25,6 @@ const assets = new Map([video, image].map((asset) => [asset.id, asset]));
 function project(timeline: ProjectTimeline) {
   return { id: projectId, name: 'Dự án chưa đặt tên', timeline };
 }
-
-describe('toCapcutProjectName', () => {
-  it('bỏ dấu tiếng Việt và gắn đầu id dự án', () => {
-    expect(toCapcutProjectName('Dự án chưa đặt tên', projectId)).toBe(
-      'Du_an_chua_dat_ten-5cbf2d54',
-    );
-  });
-
-  it('dùng tên mặc định khi tên không còn ký tự hợp lệ và không vượt 64 ký tự', () => {
-    expect(toCapcutProjectName('🎬🎬', projectId)).toBe('Du_an-5cbf2d54');
-    expect(toCapcutProjectName('a'.repeat(120), projectId)).toHaveLength(64);
-  });
-});
-
-describe('toCapcutMediaFile', () => {
-  it('tạo tên tệp ASCII duy nhất, giữ phần mở rộng viết thường', () => {
-    expect(toCapcutMediaFile(video)).toBe('20260629105134_1_The_light_of_alhalla-8a199cbc.mp4');
-    expect(toCapcutMediaFile(image)).toBe('Anh_dep-4e41883d.png');
-  });
-});
 
 describe('toCapcutTimeline', () => {
   it('chuyển track, thời gian, vị trí, âm lượng và chữ sang timeline CapCut', () => {

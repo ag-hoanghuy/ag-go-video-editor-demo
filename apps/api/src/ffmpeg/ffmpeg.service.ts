@@ -40,9 +40,21 @@ export interface MediaProbeResult {
   videoCodec: string | null;
 }
 
+export interface MediaAudioInfo {
+  channels: number;
+  sampleRate: number;
+}
+
 interface FfprobeOutput {
   format?: { duration?: string };
-  streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number }>;
+  streams?: Array<{
+    codec_type?: string;
+    codec_name?: string;
+    width?: number;
+    height?: number;
+    channels?: number;
+    sample_rate?: string;
+  }>;
 }
 
 const maximumProcessOutputLength = 64 * 1024;
@@ -101,6 +113,25 @@ export class FfmpegService {
       height: parsePositiveNumber(videoStream?.height),
       videoCodec: videoStream?.codec_name ?? null,
     };
+  }
+
+  // Gói xuất Premiere phải khai báo track tiếng nên cần biết tệp có tiếng không; null là không có.
+  async probeAudio(input: string): Promise<MediaAudioInfo | null> {
+    const result = await this.runProcess('ffprobe', [
+      '-v',
+      'error',
+      '-print_format',
+      'json',
+      '-show_streams',
+      '-select_streams',
+      'a:0',
+      input,
+    ]);
+    const stream = (JSON.parse(result.stdout) as FfprobeOutput).streams?.[0];
+    const channels = parsePositiveNumber(stream?.channels);
+    const sampleRate = parsePositiveNumber(stream?.sample_rate);
+
+    return channels && sampleRate ? { channels, sampleRate } : null;
   }
 
   // Đặt -ss trước -i để ffmpeg nhảy thẳng tới vị trí bằng HTTP range, không đọc từ đầu file.

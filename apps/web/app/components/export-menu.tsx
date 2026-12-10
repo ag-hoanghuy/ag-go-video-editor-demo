@@ -1,7 +1,19 @@
 import { App, Button, Dropdown } from 'antd';
 import { Upload } from 'lucide-react';
 import { useState } from 'react';
-import { checkCapcutExport, startCapcutDownload } from '../lib/capcut-export-api';
+import {
+  checkProjectExport,
+  projectExportLabels,
+  startProjectDownload,
+  type ProjectExportTarget,
+} from '../lib/project-export-api';
+
+const exportDescriptions: Record<ProjectExportTarget, string> = {
+  capcut: 'Gói ZIP mở bằng CapCut trên máy tính Windows',
+  premiere: 'Gói ZIP kèm tệp XML, mở bằng File > Import trong Premiere Pro',
+};
+
+const exportTargets: ProjectExportTarget[] = ['capcut', 'premiere'];
 
 export function ExportMenu({
   projectId,
@@ -15,7 +27,7 @@ export function ExportMenu({
   const { message } = App.useApp();
   const [isPreparing, setIsPreparing] = useState(false);
 
-  const exportToCapcut = async () => {
+  const exportProject = async (target: ProjectExportTarget) => {
     if (!projectId) {
       return;
     }
@@ -29,11 +41,13 @@ export function ExportMenu({
         return;
       }
 
-      await checkCapcutExport(projectId);
-      startCapcutDownload(projectId);
+      await checkProjectExport(projectId, target);
+      startProjectDownload(projectId, target);
     } catch (error) {
       void message.error(
-        error instanceof Error ? error.message : 'Không xuất được dự án sang CapCut.',
+        error instanceof Error
+          ? error.message
+          : `Không xuất được dự án sang ${projectExportLabels[target]}.`,
       );
     } finally {
       setIsPreparing(false);
@@ -46,18 +60,16 @@ export function ExportMenu({
       disabled={!projectId || !hasClips || isPreparing}
       placement="bottomRight"
       menu={{
-        items: [
-          {
-            key: 'capcut',
-            label: (
-              <span className="export-menu-item">
-                <strong>CapCut</strong>
-                <span>Gói ZIP mở bằng CapCut trên máy tính Windows</span>
-              </span>
-            ),
-          },
-        ],
-        onClick: () => void exportToCapcut(),
+        items: exportTargets.map((target) => ({
+          key: target,
+          label: (
+            <span className="export-menu-item">
+              <strong>{projectExportLabels[target]}</strong>
+              <span>{exportDescriptions[target]}</span>
+            </span>
+          ),
+        })),
+        onClick: ({ key }) => void exportProject(key as ProjectExportTarget),
       }}
     >
       <Button

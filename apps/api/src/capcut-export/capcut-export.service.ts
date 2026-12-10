@@ -1,13 +1,11 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
-import { In, type Repository } from 'typeorm';
-import { AssetEntity } from '../assets/entities/asset.entity';
+import type { AssetEntity } from '../assets/entities/asset.entity';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { ProjectsService } from '../projects/projects.service';
+import { ProjectExportSourcesService } from '../project-export/project-export-sources.service';
 import { StorageService } from '../storage/storage.service';
 import { toCapcutTimeline } from './capcut-timeline';
 import {
@@ -39,8 +37,7 @@ export class CapcutExportService {
   private readonly logger = new Logger(CapcutExportService.name);
 
   constructor(
-    private readonly projectsService: ProjectsService,
-    @InjectRepository(AssetEntity) private readonly assets: Repository<AssetEntity>,
+    private readonly exportSources: ProjectExportSourcesService,
     private readonly storageService: StorageService,
     private readonly ffmpegService: FfmpegService,
   ) {}
@@ -50,7 +47,6 @@ export class CapcutExportService {
     await this.prepareExport(projectId);
   }
 
-  // signal báo người tải đã ngắt: hủy ngay gói ZIP và các kết nối R2 thay vì để treo tới khi R2 tự cắt.
   async createExport(projectId: string, signal?: AbortSignal): Promise<CapcutExportFile> {
     const { timeline, assets } = await this.prepareExport(projectId);
     const cover = await this.createCover(timeline, assets);
@@ -59,34 +55,13 @@ export class CapcutExportService {
       cover,
       mediaSource: this.createMediaSource(timeline, assets, sources),
     });
-    // Nest chỉ nghe lỗi đầu tiên của stream trả về; lỗi lặp lại (vd. R2 ngắt giữa chừng) không được làm sập tiến trình.
-    stream.on('error', () => this.logger.warn(`Dự án ${projectId}: gói CapCut dừng giữa chừng`));
-    const abort = () => {
-      sources.forEach((source) => source.destroy());
-      stream.destroy();
-    };
-
-    if (signal?.aborted) {
-      abort();
-    } else {
-      signal?.addEventListener('abort', abort, { once: true });
-    }
+    this.exportSources.guardPackageStream(stream, sources, signal, `Dự án ${projectId} (CapCut)`);
 
     return { fileName: `${timeline.name}.zip`, stream };
   }
 
   private async prepareExport(projectId: string): Promise<PreparedExport> {
-    const project = await this.projectsService.getProject(projectId);
-    const assetIds = [
-      ...new Set(
-        project.timeline.tracks.flatMap((track) =>
-          track.clips.flatMap((clip) => (clip.assetId ? [clip.assetId] : [])),
-        ),
-      ),
-    ];
-    const assets =
-      assetIds.length > 0 ? await this.assets.findBy({ id: In(assetIds), status: 'ready' }) : [];
-    const assetsById = new Map(assets.map((asset) => [asset.id, asset]));
+    const { project, assets: assetsById } = await this.exportSources.loadProject(projectId);
 
     try {
       const timeline = toCapcutTimeline(project, assetsById);
@@ -124,11 +99,7 @@ export class CapcutExportService {
 
     return {
       size: async (file) => Number(findAsset(file).sizeBytes),
-      open: (file) => {
-        const source = this.storageService.openObjectStream(findAsset(file).storageKey);
-        openedSources.push(source);
-        return source;
-      },
+      open: (file) => this.exportSources.openAssetStream(findAsset(file), openedSources),
     };
   }
 

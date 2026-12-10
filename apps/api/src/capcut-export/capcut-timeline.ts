@@ -4,6 +4,7 @@ import type {
   ProjectTimelineClip,
 } from '@ag-go-video-editor/shared';
 import type { AssetEntity } from '../assets/entities/asset.entity';
+import { toExportMediaFile, toExportProjectName } from '../project-export/export-names';
 import {
   CapcutExportError,
   type MediaClip,
@@ -26,42 +27,6 @@ interface CapcutSourceProject {
 
 const capcutFps = 30;
 const defaultCanvas: ProjectCanvas = { width: 1920, height: 1080 };
-const idSuffixLength = 8;
-const maximumNameBaseLength = 64 - idSuffixLength - 1;
-const maximumFileBaseLength = 60;
-
-// CapCut chỉ nhận tên thư mục/tệp ASCII an toàn: bỏ dấu tiếng Việt, ký tự khác thành '_'.
-function toAsciiSlug(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .replace(/[^A-Za-z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-}
-
-// Gắn đầu id để hai dự án trùng tên không ghi đè nhau trong thư mục nháp của CapCut.
-export function toCapcutProjectName(projectName: string, projectId: string): string {
-  const base = toAsciiSlug(projectName).slice(0, maximumNameBaseLength) || 'Du_an';
-  return `${base}-${projectId.slice(0, idSuffixLength)}`;
-}
-
-export function toCapcutMediaFile(asset: Pick<AssetEntity, 'id' | 'filename'>): string {
-  const dotIndex = asset.filename.lastIndexOf('.');
-  const name = dotIndex > 0 ? asset.filename.slice(0, dotIndex) : asset.filename;
-  const extension =
-    dotIndex > 0
-      ? asset.filename
-          .slice(dotIndex + 1)
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '')
-      : '';
-  const base = toAsciiSlug(name).slice(0, maximumFileBaseLength) || 'media';
-
-  return `${base}-${asset.id.slice(0, idSuffixLength)}${extension ? `.${extension}` : ''}`;
-}
-
 const toMs = (seconds: number): number => Math.round(seconds * 1000);
 
 function toTimelineAsset(asset: CapcutSourceAsset): TimelineAsset {
@@ -74,7 +39,7 @@ function toTimelineAsset(asset: CapcutSourceAsset): TimelineAsset {
   return {
     id: asset.id,
     type: asset.kind,
-    file: toCapcutMediaFile(asset),
+    file: toExportMediaFile(asset),
     width: asset.width,
     height: asset.height,
     durationMs: asset.kind === 'video' ? (asset.durationSeconds ?? 0) * 1000 : undefined,
@@ -196,7 +161,7 @@ export function toCapcutTimeline(
   }
 
   return {
-    name: toCapcutProjectName(project.name, project.id),
+    name: toExportProjectName(project.name, project.id),
     canvas: project.timeline.canvas ?? defaultCanvas,
     fps: capcutFps,
     assets: [...usedAssets.values()],

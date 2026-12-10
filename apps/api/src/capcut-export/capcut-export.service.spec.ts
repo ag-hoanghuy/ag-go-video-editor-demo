@@ -7,6 +7,7 @@ import type { Repository } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 import type { AssetEntity } from '../assets/entities/asset.entity';
 import type { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { ProjectExportSourcesService } from '../project-export/project-export-sources.service';
 import type { ProjectsService } from '../projects/projects.service';
 import type { StorageService } from '../storage/storage.service';
 import { CapcutExportService } from './capcut-export.service';
@@ -76,9 +77,13 @@ function setup(
       await writeFile(options.outputPath, 'BLANK-JPEG');
     },
   };
-  const service = new CapcutExportService(
+  const exportSources = new ProjectExportSourcesService(
     projectsService as unknown as ProjectsService,
     assetRepository as unknown as Repository<AssetEntity>,
+    storageService as unknown as StorageService,
+  );
+  const service = new CapcutExportService(
+    exportSources,
     storageService as unknown as StorageService,
     ffmpegService as unknown as FfmpegService,
   );
