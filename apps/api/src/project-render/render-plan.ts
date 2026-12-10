@@ -53,9 +53,21 @@ const identityTransform: ProjectClipTransform = { scale: 1, x: 0, y: 0 };
 // Clip ngắn hơn một khung hình không hiện được nên bỏ qua.
 const minimumLayerDuration = 1 / renderFps;
 
+/*
+ * Thu khung về cạnh ngắn tối đa maxShortSide (không phóng to), làm tròn số chẵn cho yuv420p.
+ * Vị trí, cỡ lớp và cỡ chữ đều tính theo khung nên tự co theo.
+ */
+export function scaleRenderCanvas(canvas: ProjectCanvas, maxShortSide: number): ProjectCanvas {
+  const factor = Math.min(1, maxShortSide / Math.min(canvas.width, canvas.height));
+  const toEven = (value: number) => Math.max(2, Math.round((value * factor) / 2) * 2);
+
+  return { width: toEven(canvas.width), height: toEven(canvas.height) };
+}
+
 export function toRenderPlan(
   timeline: ProjectTimeline,
   assets: ReadonlyMap<string, RenderSourceAsset>,
+  maxShortSide: number,
 ): RenderPlan {
   const assetIds = new Set<string>();
   const tracks = timeline.tracks.map((track): RenderTrack => {
@@ -109,7 +121,7 @@ export function toRenderPlan(
   }
 
   return {
-    canvas: timeline.canvas ?? defaultCanvas,
+    canvas: scaleRenderCanvas(timeline.canvas ?? defaultCanvas, maxShortSide),
     fps: renderFps,
     durationSeconds,
     assetIds: [...assetIds],

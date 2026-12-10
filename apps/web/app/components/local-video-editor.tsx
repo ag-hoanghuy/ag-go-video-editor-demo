@@ -1844,6 +1844,8 @@ export function LocalVideoEditor() {
               <ExportMenu
                 projectId={projectPersistence.projectId}
                 hasClips={hasTimelineClips}
+                canvas={canvas}
+                durationSeconds={timelineDuration}
                 onSave={projectPersistence.saveNow}
               />
             </div>

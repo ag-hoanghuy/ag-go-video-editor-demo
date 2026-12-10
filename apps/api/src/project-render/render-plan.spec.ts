@@ -1,6 +1,11 @@
 import type { ProjectTimeline } from '@ag-go-video-editor/shared';
 import { describe, expect, it } from 'vitest';
-import { RenderPlanError, toRenderPlan, type RenderSourceAsset } from './render-plan';
+import {
+  RenderPlanError,
+  scaleRenderCanvas,
+  toRenderPlan,
+  type RenderSourceAsset,
+} from './render-plan';
 
 const assets = new Map<string, RenderSourceAsset>([
   ['video', { id: 'video', kind: 'video' }],
@@ -36,7 +41,7 @@ describe('toRenderPlan', () => {
       ],
     };
 
-    const plan = toRenderPlan(timeline, assets);
+    const plan = toRenderPlan(timeline, assets, 1080);
 
     expect(plan.canvas).toEqual({ width: 1920, height: 1080 });
     expect(plan.fps).toBe(30);
@@ -95,6 +100,7 @@ describe('toRenderPlan', () => {
         ],
       },
       assets,
+      1080,
     );
 
     expect(plan.canvas).toEqual({ width: 1080, height: 1920 });
@@ -114,8 +120,35 @@ describe('toRenderPlan', () => {
       ],
     };
 
-    expect(() => toRenderPlan(missing, assets)).toThrow(RenderPlanError);
-    expect(() => toRenderPlan(missing, assets)).toThrow(/đã bị xóa/);
-    expect(() => toRenderPlan({ tracks: [] }, assets)).toThrow(/chưa có clip/);
+    expect(() => toRenderPlan(missing, assets, 1080)).toThrow(RenderPlanError);
+    expect(() => toRenderPlan(missing, assets, 1080)).toThrow(/đã bị xóa/);
+    expect(() => toRenderPlan({ tracks: [] }, assets, 1080)).toThrow(/chưa có clip/);
+  });
+
+  it('720p thu cạnh ngắn về 720 (số chẵn), không phóng to khung nhỏ', () => {
+    expect(scaleRenderCanvas({ width: 1920, height: 1080 }, 720)).toEqual({
+      width: 1280,
+      height: 720,
+    });
+    expect(scaleRenderCanvas({ width: 1080, height: 1920 }, 720)).toEqual({
+      width: 720,
+      height: 1280,
+    });
+    expect(scaleRenderCanvas({ width: 1080, height: 1350 }, 720)).toEqual({
+      width: 720,
+      height: 900,
+    });
+    expect(scaleRenderCanvas({ width: 3840, height: 2160 }, 1080)).toEqual({
+      width: 1920,
+      height: 1080,
+    });
+    expect(scaleRenderCanvas({ width: 1000, height: 562 }, 720)).toEqual({
+      width: 1000,
+      height: 562,
+    });
+    expect(scaleRenderCanvas({ width: 1001, height: 1500 }, 720)).toEqual({
+      width: 720,
+      height: 1078,
+    });
   });
 });

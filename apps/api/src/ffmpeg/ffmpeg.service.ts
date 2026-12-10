@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { spawn } from 'node:child_process';
+import { availableParallelism, constants, setPriority } from 'node:os';
 
 interface ProcessResult {
   stdout: string;
@@ -8,6 +9,7 @@ interface ProcessResult {
 interface ProcessOptions {
   cwd?: string;
   signal?: AbortSignal;
+  lowPriority?: boolean;
   onStdout?: (chunk: string) => void;
 }
 
@@ -15,6 +17,8 @@ export interface RenderVideoOptions {
   // Đường dẫn trong arguments là tương đối với cwd để filter (vd. ass) không phải escape ổ đĩa Windows.
   cwd: string;
   signal: AbortSignal;
+  // Số nhân CPU tối đa; chỉ giới hạn cứng được trên Linux (taskset).
+  maxCores: number;
   onProgress: (renderedSeconds: number) => void;
 }
 
@@ -265,13 +269,24 @@ export class FfmpegService {
     ]);
   }
 
-  // ffmpeg ghi tiến độ dạng "out_time_us=..." ra stdout nhờ -progress pipe:1.
+  /*
+   * ffmpeg ghi tiến độ dạng "out_time_us=..." ra stdout nhờ -progress pipe:1. Chạy ở mức ưu tiên thấp
+   * nhất để website/database trên cùng máy chủ luôn được CPU trước.
+   */
   async renderVideo(arguments_: string[], options: RenderVideoOptions): Promise<void> {
+    const ffmpegArguments = ['-progress', 'pipe:1', '-nostats', ...arguments_];
+    const cores = Math.max(1, Math.min(options.maxCores, availableParallelism()));
+    // Cờ -threads chỉ giới hạn từng bộ giải mã/mã hóa; taskset chặn cả tiến trình trong N nhân đầu.
+    const [executable, processArguments] =
+      process.platform === 'linux'
+        ? ['taskset', ['--cpu-list', `0-${cores - 1}`, 'ffmpeg', ...ffmpegArguments]]
+        : ['ffmpeg', ffmpegArguments];
     let pending = '';
 
-    await this.runProcess('ffmpeg', ['-progress', 'pipe:1', '-nostats', ...arguments_], {
+    await this.runProcess(executable, processArguments, {
       cwd: options.cwd,
       signal: options.signal,
+      lowPriority: true,
       onStdout: (chunk) => {
         const lines = `${pending}${chunk}`.split('\n');
         pending = lines.pop() ?? '';
@@ -307,6 +322,14 @@ export class FfmpegService {
       let stdout = '';
       let stderr = '';
       const kill = () => childProcess.kill('SIGKILL');
+
+      if (options.lowPriority && childProcess.pid !== undefined) {
+        try {
+          setPriority(childProcess.pid, constants.priority.PRIORITY_LOW);
+        } catch {
+          // Không hạ được ưu tiên (thiếu quyền, tiến trình đã thoát) thì vẫn chạy bình thường.
+        }
+      }
 
       options.signal?.addEventListener('abort', kill, { once: true });
       childProcess.once('close', () => options.signal?.removeEventListener('abort', kill));

@@ -1789,3 +1789,23 @@ video:focus-visible,
   color: var(--text-secondary);
   font-size: 0.78rem;
 }
+
+.project-render-label {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+/* Ghi đè display của .ant-radio-group để các lựa chọn xếp dọc. */
+.project-render .project-render-options.ant-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.project-render-option-size {
+  margin-left: 8px;
+  color: var(--text-tertiary);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}

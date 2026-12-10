@@ -104,12 +104,22 @@ export interface GetRenderPlaybackUrlResponse {
   expiresIn: number;
 }
 
-export type ProjectRenderStatus = 'preparing' | 'rendering' | 'completed' | 'failed' | 'cancelled';
+export type ProjectRenderStatus =
+  'queued' | 'preparing' | 'rendering' | 'completed' | 'failed' | 'cancelled';
+
+// Cạnh ngắn tối đa của video xuất; khung nhỏ hơn thì giữ nguyên, không phóng to.
+export type ProjectRenderResolution = 1080 | 720;
+
+export interface StartProjectRenderRequest {
+  resolution: ProjectRenderResolution;
+}
 
 // progress 0..1; tệp MP4 chỉ giữ tạm trên máy chủ nên sizeBytes có khi status là completed.
 export interface ProjectRenderResponse {
   id: string;
   status: ProjectRenderStatus;
+  // Vị trí trong hàng đợi (1 là lượt kế tiếp); null khi không còn chờ.
+  queuePosition: number | null;
   progress: number;
   width: number;
   height: number;

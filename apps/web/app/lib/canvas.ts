@@ -1,4 +1,4 @@
-import type { ProjectCanvas } from '@ag-go-video-editor/shared';
+import type { ProjectCanvas, ProjectRenderResolution } from '@ag-go-video-editor/shared';
 
 export interface CanvasPreset extends ProjectCanvas {
   id: string;
@@ -70,6 +70,32 @@ export function getOriginalCanvas(
 
 export function isSameCanvas(left: ProjectCanvas | null, right: ProjectCanvas): boolean {
   return left !== null && left.width === right.width && left.height === right.height;
+}
+
+export interface RenderOutputOption extends ProjectCanvas {
+  resolution: ProjectRenderResolution;
+  label: string;
+}
+
+const renderResolutions: ProjectRenderResolution[] = [1080, 720];
+
+/*
+ * Kích thước video xuất theo từng lựa chọn, cùng quy tắc với máy chủ (scaleRenderCanvas): thu cạnh ngắn
+ * về tối đa resolution, không phóng to, làm tròn số chẵn. Khung nhỏ cho ra cùng kích thước thì gộp lại.
+ */
+export function getRenderOutputOptions(canvas: ProjectCanvas): RenderOutputOption[] {
+  const options = renderResolutions.map((resolution) => {
+    const factor = Math.min(1, resolution / Math.min(canvas.width, canvas.height));
+    const toEven = (value: number) => Math.max(2, Math.round((value * factor) / 2) * 2);
+    const width = toEven(canvas.width);
+    const height = toEven(canvas.height);
+
+    return { resolution, label: `${Math.min(width, height)}p`, width, height };
+  });
+
+  return options.filter(
+    (option, index) => options.findIndex((other) => isSameCanvas(other, option)) === index,
+  );
 }
 
 // Khung có tỉ lệ cố định, co vừa khít trong vùng xem trước.

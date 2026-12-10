@@ -69,29 +69,33 @@ const plan: RenderPlan = {
   ],
 };
 
-const args = buildRenderArguments(plan, {
-  mediaFiles: new Map([
-    ['main', 'media/main.mp4'],
-    ['silent', 'media/silent.mp4'],
-    ['image', 'media/logo.png'],
-  ]),
-  audioAssetIds: new Set(['main']),
-  subtitleFiles: new Map([[1, 'text-1.ass']]),
-  outputFile: 'output.mp4',
-});
+const args = buildRenderArguments(
+  plan,
+  {
+    mediaFiles: new Map([
+      ['main', 'media/main.mp4'],
+      ['silent', 'media/silent.mp4'],
+      ['image', 'media/logo.png'],
+    ]),
+    audioAssetIds: new Set(['main']),
+    subtitleFiles: new Map([[1, 'text-1.ass']]),
+    outputFile: 'output.mp4',
+  },
+  2,
+);
 const filters = args[args.indexOf('-filter_complex') + 1]?.split(';') ?? [];
 
 describe('buildRenderArguments', () => {
-  it('mỗi clip là một input: video nhảy tới điểm cắt, ảnh lặp đủ thời lượng', () => {
+  it('mỗi clip là một input: video nhảy tới điểm cắt, ảnh lặp đủ thời lượng; giới hạn luồng', () => {
     expect(args.join(' ')).toContain(
-      '-ss 1.25 -t 4 -i media/main.mp4 -ss 0 -t 2.5 -i media/silent.mp4 -loop 1 -framerate 30 -t 3 -i media/logo.png -ss 0 -t 1 -i media/main.mp4',
+      '-threads 1 -ss 1.25 -t 4 -i media/main.mp4 -threads 1 -ss 0 -t 2.5 -i media/silent.mp4 -loop 1 -framerate 30 -t 3 -i media/logo.png -threads 1 -ss 0 -t 1 -i media/main.mp4 -filter_complex_threads 2 -filter_complex',
     );
   });
 
   it('nền đen đúng khung và thời lượng, xuất H.264/AAC mở nhanh', () => {
     expect(filters[0]).toBe('color=c=black:s=1920x1080:r=30:d=6.5[base]');
     expect(args.slice(args.indexOf('-map')).join(' ')).toBe(
-      '-map [videoOut] -map [audioOut] -t 6.5 -r 30 -c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart output.mp4',
+      '-map [videoOut] -map [audioOut] -t 6.5 -r 30 -threads 2 -c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart output.mp4',
     );
   });
 

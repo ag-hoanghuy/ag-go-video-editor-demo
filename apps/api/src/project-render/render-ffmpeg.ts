@@ -19,9 +19,12 @@ function formatNumber(value: number): string {
 function mediaInput(layer: RenderMediaLayer, file: string, fps: number): string[] {
   const duration = formatNumber(layer.duration);
 
-  // -ss trước -i: ffmpeg nhảy thẳng tới đoạn cần dùng; ảnh lặp thành video đủ dài clip.
+  /*
+   * -ss trước -i: ffmpeg nhảy thẳng tới đoạn cần dùng; ảnh lặp thành video đủ dài clip.
+   * Mỗi video giải mã 1 luồng vì nhiều lớp video giải mã cùng lúc.
+   */
   return layer.kind === 'video'
-    ? ['-ss', formatNumber(layer.sourceStart), '-t', duration, '-i', file]
+    ? ['-threads', '1', '-ss', formatNumber(layer.sourceStart), '-t', duration, '-i', file]
     : ['-loop', '1', '-framerate', String(fps), '-t', duration, '-i', file];
 }
 
@@ -31,8 +34,14 @@ function mediaInput(layer: RenderMediaLayer, file: string, fps: number): string[
  * dời PTS tới thời điểm trên timeline rồi phủ lên lớp dưới quanh tâm theo x, y (y dương là lên trên).
  * Chữ của mỗi track vẽ ngay sau media cùng track để giữ đúng thứ tự lớp.
  */
-export function buildRenderArguments(plan: RenderPlan, files: RenderInputFiles): string[] {
+// threads giới hạn số luồng filter và mã hóa để không chiếm hết CPU của máy chủ dùng chung.
+export function buildRenderArguments(
+  plan: RenderPlan,
+  files: RenderInputFiles,
+  threads: number,
+): string[] {
   const { width, height } = plan.canvas;
+  const threadCount = String(threads);
   const total = formatNumber(plan.durationSeconds);
   const inputs: string[] = [];
   const filters = [
@@ -101,6 +110,8 @@ export function buildRenderArguments(plan: RenderPlan, files: RenderInputFiles):
     'error',
     '-y',
     ...inputs,
+    '-filter_complex_threads',
+    threadCount,
     '-filter_complex',
     filters.join(';'),
     '-map',
@@ -111,6 +122,8 @@ export function buildRenderArguments(plan: RenderPlan, files: RenderInputFiles):
     total,
     '-r',
     String(plan.fps),
+    '-threads',
+    threadCount,
     '-c:v',
     'libx264',
     '-preset',

@@ -1,11 +1,12 @@
 import type { ProjectRenderResponse } from '@ag-go-video-editor/shared';
-import { Controller, Delete, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
 import { createReadStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { ProjectIdParamDto } from '../projects/dto/project-id-param.dto';
 import { parseByteRange } from './byte-range';
 import { ProjectRenderIdParamDto } from './dto/project-render-id-param.dto';
+import { StartProjectRenderDto } from './dto/start-project-render.dto';
 import { ProjectRenderService } from './project-render.service';
 
 @Controller('api')
@@ -13,8 +14,11 @@ export class ProjectRenderController {
   constructor(private readonly projectRenderService: ProjectRenderService) {}
 
   @Post('projects/:projectId/render')
-  startRender(@Param() params: ProjectIdParamDto): Promise<ProjectRenderResponse> {
-    return this.projectRenderService.startRender(params.projectId);
+  startRender(
+    @Param() params: ProjectIdParamDto,
+    @Body() request: StartProjectRenderDto,
+  ): Promise<ProjectRenderResponse> {
+    return this.projectRenderService.startRender(params.projectId, request.resolution);
   }
 
   @Get('project-renders/:renderId')

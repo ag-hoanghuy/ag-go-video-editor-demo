@@ -1,4 +1,4 @@
-import type { ProjectRenderResponse } from '@ag-go-video-editor/shared';
+import type { ProjectCanvas } from '@ag-go-video-editor/shared';
 import { App, Button, Dropdown } from 'antd';
 import { Upload } from 'lucide-react';
 import { useState } from 'react';
@@ -8,7 +8,6 @@ import {
   startProjectDownload,
   type ProjectExportTarget,
 } from '../lib/project-export-api';
-import { startProjectRender } from '../lib/project-render-api';
 import { ProjectRenderDialog } from './project-render-dialog';
 
 const videoExportKey = 'mp4';
@@ -23,32 +22,37 @@ const exportTargets: ProjectExportTarget[] = ['capcut', 'premiere'];
 export function ExportMenu({
   projectId,
   hasClips,
+  canvas,
+  durationSeconds,
   onSave,
 }: {
   projectId: string | null;
   hasClips: boolean;
+  canvas: ProjectCanvas;
+  durationSeconds: number;
   onSave: () => Promise<boolean>;
 }) {
   const { message } = App.useApp();
   const [isPreparing, setIsPreparing] = useState(false);
-  const [render, setRender] = useState<ProjectRenderResponse | null>(null);
+  const [isVideoExportOpen, setIsVideoExportOpen] = useState(false);
 
   const exportProject = async (key: string) => {
     if (!projectId) {
       return;
     }
 
+    // Video MP4 mở hộp thoại chọn độ phân giải trước; hộp thoại tự lưu rồi mới gửi yêu cầu dựng.
+    if (key === videoExportKey) {
+      setIsVideoExportOpen(true);
+      return;
+    }
+
     setIsPreparing(true);
 
     try {
-      // Máy chủ dựng từ bản đã lưu nên phải lưu xong thay đổi mới nhất trước.
+      // Máy chủ dựng gói từ bản đã lưu nên phải lưu xong thay đổi mới nhất trước.
       if (!(await onSave())) {
         void message.error('Cần lưu dự án xong trước khi xuất.');
-        return;
-      }
-
-      if (key === videoExportKey) {
-        setRender(await startProjectRender(projectId));
         return;
       }
 
@@ -103,11 +107,13 @@ export function ExportMenu({
           {isPreparing ? 'Đang chuẩn bị…' : 'Xuất'}
         </Button>
       </Dropdown>
-      {render ? (
+      {isVideoExportOpen && projectId ? (
         <ProjectRenderDialog
-          key={render.id}
-          initialRender={render}
-          onClose={() => setRender(null)}
+          projectId={projectId}
+          canvas={canvas}
+          durationSeconds={durationSeconds}
+          onSave={onSave}
+          onClose={() => setIsVideoExportOpen(false)}
         />
       ) : null}
     </>

@@ -11,6 +11,7 @@ import type { FfmpegService, RenderVideoOptions } from '../ffmpeg/ffmpeg.service
 import { ProjectExportSourcesService } from '../project-export/project-export-sources.service';
 import type { ProjectsService } from '../projects/projects.service';
 import type { StorageService } from '../storage/storage.service';
+import type { ProjectRenderConfig } from './project-render.config';
 import {
   abandonedRenderAfterMs,
   keepFinishedRenderMs,
@@ -72,8 +73,20 @@ function deferredRender() {
 
 const services: ProjectRenderService[] = [];
 
+const testConfig: ProjectRenderConfig = {
+  concurrency: 1,
+  threads: 2,
+  maximumDurationSeconds: 600,
+  maximumQueueLength: 10,
+  diskReserveBytes: 1,
+};
+
 function setup(
-  options: { timeline?: ProjectTimeline; download?: (path: string) => Promise<void> } = {},
+  options: {
+    timeline?: ProjectTimeline;
+    download?: (path: string) => Promise<void>;
+    config?: Partial<ProjectRenderConfig>;
+  } = {},
 ) {
   const { renders, renderVideo } = deferredRender();
   const projectsService = {
@@ -97,6 +110,7 @@ function setup(
       probeAudio: async () => ({ channels: 2, sampleRate: 48000 }),
       renderVideo,
     } as unknown as FfmpegService,
+    { ...testConfig, ...options.config },
   );
   services.push(service);
 
@@ -119,9 +133,10 @@ describe('ProjectRenderService', () => {
   it('tải tệp gốc, dựng trong thư mục tạm rồi giữ MP4 để tải về', async () => {
     const { service, renders } = setup();
 
-    const started = await service.startRender(projectId);
+    const started = await service.startRender(projectId, 1080);
     expect(started).toMatchObject({
       status: 'preparing',
+      queuePosition: null,
       progress: 0,
       width: 1920,
       height: 1080,
@@ -135,7 +150,9 @@ describe('ProjectRenderService', () => {
     const render = renders[0]!;
     const workDirectory = render.options.cwd;
     expect(existsSync(join(workDirectory, 'media/clip-8a199cbc.mp4'))).toBe(true);
-    expect(render.arguments_.join(' ')).toContain('-ss 1 -t 4 -i media/clip-8a199cbc.mp4');
+    expect(render.arguments_.join(' ')).toContain(
+      '-threads 1 -ss 1 -t 4 -i media/clip-8a199cbc.mp4',
+    );
     expect(render.arguments_.join(' ')).toContain('[0:a]aformat');
     expect(service.getRender(started.id)).toMatchObject({ status: 'rendering', progress: 0.2 });
 
@@ -156,23 +173,54 @@ describe('ProjectRenderService', () => {
     expect(() => service.getRender(started.id)).toThrow(NotFoundException);
   });
 
-  it('chỉ một lượt dựng mỗi lúc và chưa xong thì chưa cho tải', async () => {
-    const { service, renders } = setup();
+  it('xếp hàng khi đang dựng: báo vị trí, hàng đầy thì từ chối, xong lượt trước thì chạy lượt sau', async () => {
+    const { service, renders } = setup({ config: { maximumQueueLength: 2 } });
 
-    const first = await service.startRender(projectId);
-    await expect(service.startRender(projectId)).rejects.toThrow(ConflictException);
+    const first = await service.startRender(projectId, 1080);
+    const second = await service.startRender(projectId, 1080);
+    const third = await service.startRender(projectId, 720);
+    expect(second).toMatchObject({ status: 'queued', queuePosition: 1 });
+    expect(third).toMatchObject({ status: 'queued', queuePosition: 2 });
+    await expect(service.startRender(projectId, 1080)).rejects.toThrow(ConflictException);
+    await expect(service.startRender(projectId, 1080)).rejects.toThrow(
+      /Hàng đợi xuất video đang đầy/,
+    );
     expect(() => service.getRenderFile(first.id)).toThrow(ConflictException);
 
     await until(() => renders.length === 1);
     await renders[0]!.finish();
-    await until(() => service.getRender(first.id).status === 'completed');
-    await expect(service.startRender(projectId)).resolves.toMatchObject({ status: 'preparing' });
+    await until(() => renders.length === 2);
+    expect(service.getRender(first.id).status).toBe('completed');
+    expect(service.getRender(second.id)).toMatchObject({
+      status: 'rendering',
+      queuePosition: null,
+    });
+    expect(service.getRender(third.id)).toMatchObject({ status: 'queued', queuePosition: 1 });
+
+    // Hủy lượt đang dựng thì lượt chờ kế tiếp tự chạy, với độ phân giải đã chọn.
+    await service.discardRender(second.id);
+    await until(() => renders.length === 3);
+    expect(service.getRender(third.id)).toMatchObject({ width: 1280, height: 720 });
+    expect(renders[2]!.arguments_.join(' ')).toContain('color=c=black:s=1280x720');
+  });
+
+  it('hủy lượt đang chờ thì các lượt sau lên hàng', async () => {
+    const { service, renders } = setup();
+
+    await service.startRender(projectId, 1080);
+    const second = await service.startRender(projectId, 1080);
+    const third = await service.startRender(projectId, 1080);
+
+    await service.discardRender(second.id);
+    expect(service.getRender(third.id)).toMatchObject({ status: 'queued', queuePosition: 1 });
+    await until(() => renders.length === 1);
+    expect(renders).toHaveLength(1);
   });
 
   it('hủy giữa chừng dừng ffmpeg và xóa thư mục tạm', async () => {
     const { service, renders } = setup();
 
-    const started = await service.startRender(projectId);
+    const started = await service.startRender(projectId, 1080);
     await until(() => renders.length === 1);
     const { signal, cwd } = renders[0]!.options;
 
@@ -184,13 +232,16 @@ describe('ProjectRenderService', () => {
   it('trang không hỏi tiến độ quá lâu thì tự dừng; lượt đã xong quá hạn thì xóa', async () => {
     const { service, renders } = setup();
 
-    const abandoned = await service.startRender(projectId);
+    const abandoned = await service.startRender(projectId, 1080);
+    const abandonedInQueue = await service.startRender(projectId, 1080);
     await until(() => renders.length === 1);
     await service.sweep(Date.now() + abandonedRenderAfterMs + 1);
+    expect(service.getRender(abandonedInQueue.id).status).toBe('cancelled');
     await until(() => service.getRender(abandoned.id).status === 'cancelled');
     await until(() => !existsSync(renders[0]!.options.cwd));
+    expect(renders).toHaveLength(1);
 
-    const finished = await service.startRender(projectId);
+    const finished = await service.startRender(projectId, 1080);
     await until(() => renders.length === 2);
     await renders[1]!.finish();
     await until(() => service.getRender(finished.id).status === 'completed');
@@ -207,14 +258,14 @@ describe('ProjectRenderService', () => {
         throw new Error('R2 ngắt kết nối');
       },
     });
-    const first = await failedDownload.service.startRender(projectId);
+    const first = await failedDownload.service.startRender(projectId, 1080);
     await until(() => failedDownload.service.getRender(first.id).status === 'failed');
     expect(failedDownload.service.getRender(first.id).error).toBe(
       'Không tải được tệp gốc từ kho lưu trữ. Thử xuất lại.',
     );
 
     const failedRender = setup();
-    const second = await failedRender.service.startRender(projectId);
+    const second = await failedRender.service.startRender(projectId, 1080);
     await until(() => failedRender.renders.length === 1);
     failedRender.renders[0]!.fail();
     await until(() => failedRender.service.getRender(second.id).status === 'failed');
@@ -224,10 +275,54 @@ describe('ProjectRenderService', () => {
     expect(existsSync(failedRender.renders[0]!.options.cwd)).toBe(false);
   });
 
-  it('dự án trống báo lỗi 400 ngay, không tạo lượt xuất', async () => {
-    const { service } = setup({ timeline: { tracks: [] } });
+  it('dự án trống hoặc video quá dài báo lỗi 400 ngay, không tạo lượt xuất', async () => {
+    const empty = setup({ timeline: { tracks: [] } });
+    await expect(empty.service.startRender(projectId, 1080)).rejects.toThrow(BadRequestException);
+    await expect(empty.service.startRender(projectId, 1080)).rejects.toThrow(/chưa có clip/);
 
-    await expect(service.startRender(projectId)).rejects.toThrow(BadRequestException);
-    await expect(service.startRender(projectId)).rejects.toThrow(/chưa có clip/);
+    const withinLimit = setup({ config: { maximumDurationSeconds: 180 } });
+    const longTimeline: ProjectTimeline = {
+      tracks: [
+        {
+          id: 'main',
+          muted: false,
+          clips: [
+            {
+              id: 'a',
+              kind: 'video',
+              assetId: videoAsset.id,
+              start: 0,
+              trimStart: 0,
+              trimEnd: 200,
+            },
+          ],
+        },
+      ],
+    };
+    const longSetup = setup({ timeline: longTimeline, config: { maximumDurationSeconds: 180 } });
+    await expect(longSetup.service.startRender(projectId, 1080)).rejects.toThrow(
+      'Video dài quá 3 phút; máy chủ chưa nhận xuất video dài như vậy.',
+    );
+    await expect(withinLimit.service.startRender(projectId, 1080)).resolves.toMatchObject({
+      status: 'preparing',
+    });
+  });
+
+  it('ổ đĩa không đủ chỗ thì báo lỗi, không tải tệp gốc', async () => {
+    let downloads = 0;
+    const { service, renders } = setup({
+      config: { diskReserveBytes: Number.MAX_SAFE_INTEGER },
+      download: async () => {
+        downloads += 1;
+      },
+    });
+
+    const started = await service.startRender(projectId, 1080);
+    await until(() => service.getRender(started.id).status === 'failed');
+    expect(service.getRender(started.id).error).toBe(
+      'Máy chủ không đủ dung lượng trống để xuất video này. Hãy báo quản trị viên.',
+    );
+    expect(downloads).toBe(0);
+    expect(renders).toHaveLength(0);
   });
 });

@@ -1,7 +1,12 @@
-import type { ProjectRenderResponse, ProjectRenderStatus } from '@ag-go-video-editor/shared';
+import type {
+  ProjectRenderResolution,
+  ProjectRenderResponse,
+  ProjectRenderStatus,
+} from '@ag-go-video-editor/shared';
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,7 +14,7 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AssetEntity } from '../assets/entities/asset.entity';
@@ -17,6 +22,7 @@ import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { toExportMediaFile, toExportProjectName } from '../project-export/export-names';
 import { ProjectExportSourcesService } from '../project-export/project-export-sources.service';
 import { StorageService } from '../storage/storage.service';
+import { PROJECT_RENDER_CONFIG, type ProjectRenderConfig } from './project-render.config';
 import { buildRenderArguments } from './render-ffmpeg';
 import {
   RenderPlanError,
@@ -38,6 +44,7 @@ interface RenderJob {
   status: ProjectRenderStatus;
   progress: number;
   plan: RenderPlan;
+  assets: Map<string, AssetEntity>;
   fileName: string;
   workDirectory: string | null;
   outputPath: string | null;
@@ -46,7 +53,7 @@ interface RenderJob {
   abort: AbortController;
   lastPolledAt: number;
   finishedAt: number | null;
-  // Xong khi lượt dựng đã dừng hẳn và dọn thư mục nếu thất bại/bị hủy.
+  // Xong khi lượt dựng đã dừng hẳn và dọn thư mục nếu thất bại/bị hủy; lượt đang chờ thì xong ngay.
   settled: Promise<void>;
 }
 
@@ -61,9 +68,12 @@ export const keepFinishedRenderMs = 30 * 60_000;
 const sweepIntervalMs = 15_000;
 // Phần tiến độ dành cho bước tải tệp gốc từ R2; phần còn lại là ffmpeg dựng video.
 const downloadProgressShare = 0.2;
+// Ước lượng dư dung lượng MP4 (~12 Mbps ở 1080p) để kiểm ổ đĩa trước khi tải tệp gốc.
+const estimatedOutputBytesPerSecondAt1080p = 1.5 * 1024 * 1024;
 
 const isRunning = (job: RenderJob): boolean =>
   job.status === 'preparing' || job.status === 'rendering';
+const isActive = (job: RenderJob): boolean => job.status === 'queued' || isRunning(job);
 
 @Injectable()
 export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
@@ -75,6 +85,7 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
     private readonly exportSources: ProjectExportSourcesService,
     private readonly storageService: StorageService,
     private readonly ffmpegService: FfmpegService,
+    @Inject(PROJECT_RENDER_CONFIG) private readonly config: ProjectRenderConfig,
   ) {}
 
   // API tắt ngang giữa lượt xuất thì thư mục tạm còn sót lại; dọn khi khởi động.
@@ -99,13 +110,16 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
     await Promise.all([...this.jobs.keys()].map((id) => this.discardRender(id)));
   }
 
-  async startRender(projectId: string): Promise<ProjectRenderResponse> {
-    this.assertIdle();
+  async startRender(
+    projectId: string,
+    resolution: ProjectRenderResolution,
+  ): Promise<ProjectRenderResponse> {
+    this.assertQueueHasRoom();
     const { project, assets } = await this.exportSources.loadProject(projectId);
     let plan: RenderPlan;
 
     try {
-      plan = toRenderPlan(project.timeline, assets);
+      plan = toRenderPlan(project.timeline, assets, resolution);
     } catch (error) {
       if (error instanceof RenderPlanError) {
         throw new BadRequestException(error.message);
@@ -114,14 +128,21 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
 
-    // Kiểm lại sau khi đọc DB: hai yêu cầu gửi cùng lúc không được chạy song song.
-    this.assertIdle();
+    if (plan.durationSeconds > this.config.maximumDurationSeconds) {
+      throw new BadRequestException(
+        `Video dài quá ${Math.floor(this.config.maximumDurationSeconds / 60)} phút; máy chủ chưa nhận xuất video dài như vậy.`,
+      );
+    }
+
+    // Kiểm lại sau khi đọc DB vì yêu cầu khác có thể đã vào hàng trong lúc chờ.
+    this.assertQueueHasRoom();
     const job: RenderJob = {
       id: randomUUID(),
       projectId,
-      status: 'preparing',
+      status: 'queued',
       progress: 0,
       plan,
+      assets,
       fileName: `${toExportProjectName(project.name, project.id)}.mp4`,
       workDirectory: null,
       outputPath: null,
@@ -134,7 +155,7 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
     };
 
     this.jobs.set(job.id, job);
-    job.settled = this.run(job, assets);
+    this.startQueuedJobs();
     return this.toResponse(job);
   }
 
@@ -170,18 +191,51 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
 
   async sweep(now = Date.now()): Promise<void> {
     for (const job of [...this.jobs.values()]) {
-      if (isRunning(job) && now - job.lastPolledAt > abandonedRenderAfterMs) {
-        this.logger.warn(`Lượt xuất ${job.id}: trang không còn hỏi tiến độ, dừng dựng`);
-        job.abort.abort();
+      if (isActive(job) && now - job.lastPolledAt > abandonedRenderAfterMs) {
+        this.logger.warn(`Lượt xuất ${job.id}: trang không còn hỏi tiến độ, bỏ lượt`);
+        this.cancel(job);
       } else if (job.finishedAt !== null && now - job.finishedAt > keepFinishedRenderMs) {
         await this.discardRender(job.id);
       }
     }
   }
 
-  private assertIdle(): void {
-    if ([...this.jobs.values()].some(isRunning)) {
-      throw new ConflictException('Máy chủ đang xuất một video khác. Thử lại sau ít phút.');
+  private cancel(job: RenderJob): void {
+    job.abort.abort();
+
+    // Lượt đang chờ chưa có tiến trình nào để tự kết thúc nên đánh dấu hủy ngay.
+    if (job.status === 'queued') {
+      job.status = 'cancelled';
+      job.finishedAt = Date.now();
+    }
+  }
+
+  private assertQueueHasRoom(): void {
+    const queued = [...this.jobs.values()].filter((job) => job.status === 'queued').length;
+
+    if (queued >= this.config.maximumQueueLength) {
+      throw new ConflictException(
+        `Hàng đợi xuất video đang đầy (${queued} lượt). Thử lại sau ít phút.`,
+      );
+    }
+  }
+
+  // Map giữ thứ tự thêm vào nên lượt chờ lâu nhất được chạy trước.
+  private startQueuedJobs(): void {
+    const jobs = [...this.jobs.values()];
+    let running = jobs.filter(isRunning).length;
+
+    for (const job of jobs) {
+      if (running >= this.config.concurrency) {
+        return;
+      }
+
+      if (job.status === 'queued') {
+        job.status = 'preparing';
+        job.lastPolledAt = Date.now();
+        job.settled = this.run(job).finally(() => this.startQueuedJobs());
+        running += 1;
+      }
     }
   }
 
@@ -195,13 +249,14 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
     return job;
   }
 
-  private async run(job: RenderJob, assets: Map<string, AssetEntity>): Promise<void> {
+  private async run(job: RenderJob): Promise<void> {
     const { signal } = job.abort;
 
     try {
+      await this.assertDiskSpace(job);
       job.workDirectory = await mkdtemp(join(tmpdir(), renderWorkDirectoryPrefix));
-      const mediaFiles = await this.downloadMedia(job, assets);
-      const audioAssetIds = await this.findAudioAssets(job, assets, mediaFiles);
+      const mediaFiles = await this.downloadMedia(job);
+      const audioAssetIds = await this.findAudioAssets(job, mediaFiles);
       const subtitleFiles = await this.writeSubtitles(job);
 
       job.status = 'rendering';
@@ -210,15 +265,20 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
 
       try {
         await this.ffmpegService.renderVideo(
-          buildRenderArguments(job.plan, {
-            mediaFiles,
-            audioAssetIds,
-            subtitleFiles,
-            outputFile: 'output.mp4',
-          }),
+          buildRenderArguments(
+            job.plan,
+            {
+              mediaFiles,
+              audioAssetIds,
+              subtitleFiles,
+              outputFile: 'output.mp4',
+            },
+            this.config.threads,
+          ),
           {
             cwd: job.workDirectory,
             signal,
+            maxCores: this.config.threads,
             onProgress: (seconds) => {
               const rendered = Math.min(1, seconds / job.plan.durationSeconds);
               job.progress = downloadProgressShare + (1 - downloadProgressShare) * rendered;
@@ -258,15 +318,38 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  // Tải tuần tự: ổn định hơn khi mạng tới R2 chập chờn, và tiến độ tăng theo dung lượng đã tải.
-  private async downloadMedia(
-    job: RenderJob,
-    assets: Map<string, AssetEntity>,
-  ): Promise<Map<string, string>> {
-    const used = job.plan.assetIds.flatMap((id) => {
-      const asset = assets.get(id);
+  private usedAssets(job: RenderJob): AssetEntity[] {
+    return job.plan.assetIds.flatMap((id) => {
+      const asset = job.assets.get(id);
       return asset ? [asset] : [];
     });
+  }
+
+  // Kiểm trước khi tải: thiếu chỗ giữa chừng làm hỏng lượt xuất và có thể ảnh hưởng dịch vụ khác.
+  private async assertDiskSpace(job: RenderJob): Promise<void> {
+    const sourceBytes = this.usedAssets(job).reduce(
+      (sum, asset) => sum + Number(asset.sizeBytes),
+      0,
+    );
+    const pixelRatio = (job.plan.canvas.width * job.plan.canvas.height) / (1920 * 1080);
+    const outputBytes =
+      job.plan.durationSeconds * estimatedOutputBytesPerSecondAt1080p * Math.max(1, pixelRatio);
+    const disk = await statfs(tmpdir());
+    const freeBytes = disk.bavail * disk.bsize;
+
+    if (freeBytes < sourceBytes + outputBytes + this.config.diskReserveBytes) {
+      this.logger.warn(
+        `Lượt xuất ${job.id}: ổ đĩa còn ${freeBytes} byte, cần ${Math.round(sourceBytes + outputBytes)} + dự phòng ${this.config.diskReserveBytes}`,
+      );
+      throw new RenderStepError(
+        'Máy chủ không đủ dung lượng trống để xuất video này. Hãy báo quản trị viên.',
+      );
+    }
+  }
+
+  // Tải tuần tự: ổn định hơn khi mạng tới R2 chập chờn, và tiến độ tăng theo dung lượng đã tải.
+  private async downloadMedia(job: RenderJob): Promise<Map<string, string>> {
+    const used = this.usedAssets(job);
     const totalBytes = used.reduce((sum, asset) => sum + Number(asset.sizeBytes), 0) || 1;
     const files = new Map<string, string>();
     let downloadedBytes = 0;
@@ -307,13 +390,12 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
   // Đọc lỗi thì coi như video không có tiếng: vẫn xuất được hình.
   private async findAudioAssets(
     job: RenderJob,
-    assets: Map<string, AssetEntity>,
     mediaFiles: Map<string, string>,
   ): Promise<Set<string>> {
     const withAudio = new Set<string>();
 
     for (const [assetId, file] of mediaFiles) {
-      if (assets.get(assetId)?.kind !== 'video') {
+      if (job.assets.get(assetId)?.kind !== 'video') {
         continue;
       }
 
@@ -384,10 +466,20 @@ export class ProjectRenderService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  private getQueuePosition(job: RenderJob): number | null {
+    if (job.status !== 'queued') {
+      return null;
+    }
+
+    const queued = [...this.jobs.values()].filter((other) => other.status === 'queued');
+    return queued.indexOf(job) + 1;
+  }
+
   private toResponse(job: RenderJob): ProjectRenderResponse {
     return {
       id: job.id,
       status: job.status,
+      queuePosition: this.getQueuePosition(job),
       progress: Number(job.progress.toFixed(4)),
       width: job.plan.canvas.width,
       height: job.plan.canvas.height,

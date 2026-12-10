@@ -1,10 +1,11 @@
 import type { ProjectRenderResponse } from '@ag-go-video-editor/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getProjectRender, isProjectRenderRunning, startProjectRender } from './project-render-api';
+import { getProjectRender, isProjectRenderActive, startProjectRender } from './project-render-api';
 
 const render: ProjectRenderResponse = {
   id: 'render-1',
   status: 'rendering',
+  queuePosition: null,
   progress: 0.42,
   width: 1920,
   height: 1080,
@@ -26,21 +27,26 @@ afterEach(() => {
 });
 
 describe('project-render-api', () => {
-  it('bắt đầu xuất bằng POST và đọc trạng thái trả về', async () => {
-    const fetchMock = respond(201, render);
+  it('bắt đầu xuất bằng POST kèm độ phân giải và đọc trạng thái trả về', async () => {
+    const queued = { ...render, status: 'queued', queuePosition: 2, progress: 0 };
+    const fetchMock = respond(201, queued);
 
-    await expect(startProjectRender('project 1')).resolves.toEqual(render);
+    await expect(startProjectRender('project 1', 720)).resolves.toEqual(queued);
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:3001/api/projects/project%201/render',
-      { method: 'POST' },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ resolution: 720 }),
+      },
     );
   });
 
   it('hiện thông báo lỗi tiếng Việt của máy chủ', async () => {
-    respond(409, { message: 'Máy chủ đang xuất một video khác. Thử lại sau ít phút.' });
+    respond(409, { message: 'Hàng đợi xuất video đang đầy (10 lượt). Thử lại sau ít phút.' });
 
-    await expect(startProjectRender('project-1')).rejects.toThrow(
-      'Máy chủ đang xuất một video khác. Thử lại sau ít phút.',
+    await expect(startProjectRender('project-1', 1080)).rejects.toThrow(
+      'Hàng đợi xuất video đang đầy (10 lượt). Thử lại sau ít phút.',
     );
   });
 
@@ -50,10 +56,11 @@ describe('project-render-api', () => {
     await expect(getProjectRender('render-1')).rejects.toThrow(/không hợp lệ/);
   });
 
-  it('chỉ chuẩn bị và đang dựng mới tính là đang chạy', () => {
-    expect(isProjectRenderRunning(render)).toBe(true);
-    expect(isProjectRenderRunning({ ...render, status: 'preparing' })).toBe(true);
-    expect(isProjectRenderRunning({ ...render, status: 'completed' })).toBe(false);
-    expect(isProjectRenderRunning({ ...render, status: 'failed' })).toBe(false);
+  it('đang chờ, chuẩn bị và đang dựng mới tính là còn chạy', () => {
+    expect(isProjectRenderActive(render)).toBe(true);
+    expect(isProjectRenderActive({ ...render, status: 'queued', queuePosition: 1 })).toBe(true);
+    expect(isProjectRenderActive({ ...render, status: 'preparing' })).toBe(true);
+    expect(isProjectRenderActive({ ...render, status: 'completed' })).toBe(false);
+    expect(isProjectRenderActive({ ...render, status: 'cancelled' })).toBe(false);
   });
 });

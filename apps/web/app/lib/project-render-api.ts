@@ -1,8 +1,14 @@
-import type { ProjectRenderResponse, ProjectRenderStatus } from '@ag-go-video-editor/shared';
+import type {
+  ProjectRenderResolution,
+  ProjectRenderResponse,
+  ProjectRenderStatus,
+  StartProjectRenderRequest,
+} from '@ag-go-video-editor/shared';
 import { getApiErrorMessage, getApiUrl, isRecord, requestApi } from './api-client';
 
 const connectionErrorMessage = 'Không thể kết nối máy chủ để xuất video.';
 const renderStatuses: ProjectRenderStatus[] = [
+  'queued',
   'preparing',
   'rendering',
   'completed',
@@ -15,6 +21,7 @@ function isProjectRender(value: unknown): value is ProjectRenderResponse {
     isRecord(value) &&
     typeof value.id === 'string' &&
     renderStatuses.includes(value.status as ProjectRenderStatus) &&
+    (value.queuePosition === null || typeof value.queuePosition === 'number') &&
     typeof value.progress === 'number' &&
     typeof value.width === 'number' &&
     typeof value.height === 'number' &&
@@ -48,10 +55,19 @@ async function readRender(
   return response.body;
 }
 
-export function startProjectRender(projectId: string): Promise<ProjectRenderResponse> {
+export function startProjectRender(
+  projectId: string,
+  resolution: ProjectRenderResolution,
+): Promise<ProjectRenderResponse> {
+  const request: StartProjectRenderRequest = { resolution };
+
   return readRender(
     `/api/projects/${encodeURIComponent(projectId)}/render`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+    },
     'Không bắt đầu xuất video được.',
   );
 }
@@ -84,6 +100,9 @@ export function startProjectRenderDownload(renderId: string): void {
   link.remove();
 }
 
-export function isProjectRenderRunning(render: ProjectRenderResponse): boolean {
-  return render.status === 'preparing' || render.status === 'rendering';
+// Đang chờ trong hàng cũng tính: vẫn phải hỏi tiến độ và cho hủy.
+export function isProjectRenderActive(render: ProjectRenderResponse): boolean {
+  return (
+    render.status === 'queued' || render.status === 'preparing' || render.status === 'rendering'
+  );
 }
