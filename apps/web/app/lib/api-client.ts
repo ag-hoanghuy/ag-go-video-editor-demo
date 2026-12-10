@@ -26,6 +26,10 @@ export function getApiErrorMessage(value: unknown): string | null {
   return typeof value.error === 'string' ? value.error : null;
 }
 
+export function getApiUrl(path: string): string {
+  return `${apiUrl}${path}`;
+}
+
 export async function requestApi(
   path: string,
   options: RequestInit,
@@ -34,7 +38,7 @@ export async function requestApi(
   let response: Response;
 
   try {
-    response = await fetch(`${apiUrl}${path}`, options);
+    response = await fetch(getApiUrl(path), options);
   } catch (error) {
     if (options.signal?.aborted) {
       throw error;

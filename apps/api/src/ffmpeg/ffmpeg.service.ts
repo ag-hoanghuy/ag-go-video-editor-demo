@@ -27,6 +27,12 @@ interface CreatePreviewProxyOptions {
   bufferSize: string;
 }
 
+interface CreateBlankImageOptions {
+  outputPath: string;
+  width: number;
+  height: number;
+}
+
 export interface MediaProbeResult {
   durationSeconds: number | null;
   width: number | null;
@@ -114,6 +120,22 @@ export class FfmpegService {
       `scale=${options.maximumSize}:${options.maximumSize}:force_original_aspect_ratio=decrease`,
       '-q:v',
       '4',
+      options.outputPath,
+    ]);
+  }
+
+  async createBlankImage(options: CreateBlankImageOptions): Promise<void> {
+    await this.runProcess('ffmpeg', [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=black:s=${options.width}x${options.height}`,
+      '-frames:v',
+      '1',
       options.outputPath,
     ]);
   }

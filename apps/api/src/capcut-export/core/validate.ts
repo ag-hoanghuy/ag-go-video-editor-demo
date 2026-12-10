@@ -1,0 +1,116 @@
+import { posix } from 'node:path';
+import { NAME_PATTERN } from './config';
+import { CapcutExportError, Timeline, TimelineAsset } from './types';
+
+const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
+
+function fail(message: string): never {
+  throw new CapcutExportError(message);
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+function isNonNegative(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isPositive(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/** Ném CapcutExportError với thông báo cụ thể nếu timeline không hợp lệ. */
+export function validateTimeline(timeline: Timeline): void {
+  if (typeof timeline !== 'object' || timeline === null) fail('Timeline phải là một object');
+  if (typeof timeline.name !== 'string' || !NAME_PATTERN.test(timeline.name)) {
+    fail('name chỉ gồm A-Z a-z 0-9 _ - và dài 1-64 ký tự');
+  }
+  if (
+    !timeline.canvas ||
+    !isPositiveInt(timeline.canvas.width) ||
+    !isPositiveInt(timeline.canvas.height)
+  ) {
+    fail('canvas.width và canvas.height phải là số nguyên dương');
+  }
+  if (!isPositiveInt(timeline.fps)) fail('fps phải là số nguyên dương');
+  if (!Array.isArray(timeline.assets)) fail('assets phải là mảng');
+  if (!Array.isArray(timeline.tracks) || timeline.tracks.length === 0)
+    fail('tracks phải là mảng không rỗng');
+
+  const assets = new Map<string, TimelineAsset>();
+  const basenames = new Set<string>();
+  for (const asset of timeline.assets) {
+    if (typeof asset.id !== 'string' || asset.id === '') fail('Mỗi asset cần id');
+    if (assets.has(asset.id)) fail(`Trùng asset id "${asset.id}"`);
+    if (asset.type !== 'video' && asset.type !== 'image')
+      fail(`Asset "${asset.id}": type phải là video hoặc image`);
+    if (typeof asset.file !== 'string' || asset.file === '')
+      fail(`Asset "${asset.id}": thiếu file`);
+    if (
+      asset.file.includes('\\') ||
+      posix.isAbsolute(asset.file) ||
+      /^[A-Za-z]:/.test(asset.file)
+    ) {
+      fail(`Asset "${asset.id}": file phải là đường dẫn tương đối dùng dấu "/"`);
+    }
+    if (posix.normalize(asset.file).split('/').includes('..')) {
+      fail(`Asset "${asset.id}": file không được chứa ".."`);
+    }
+    const base = posix.basename(asset.file);
+    if (!/^[A-Za-z0-9._-]+$/.test(base)) {
+      fail(`Asset "${asset.id}": tên file chỉ gồm A-Z a-z 0-9 . _ -`);
+    }
+    if (basenames.has(base)) fail(`Trùng tên file media "${base}"`);
+    basenames.add(base);
+    if (!isPositiveInt(asset.width) || !isPositiveInt(asset.height)) {
+      fail(`Asset "${asset.id}": width và height phải là số nguyên dương`);
+    }
+    if (asset.type === 'video' && !isPositive(asset.durationMs)) {
+      fail(`Asset "${asset.id}": video cần durationMs > 0`);
+    }
+    assets.set(asset.id, asset);
+  }
+
+  timeline.tracks.forEach((track, index) => {
+    const label = `Track ${index + 1}`;
+    if (track.kind !== 'media' && track.kind !== 'text')
+      fail(`${label}: kind phải là media hoặc text`);
+    if (!Array.isArray(track.clips)) fail(`${label}: clips phải là mảng`);
+    const ranges: Array<[number, number]> = [];
+    track.clips.forEach((clip, clipIndex) => {
+      const clipLabel = `${label}, clip ${clipIndex + 1}`;
+      if (!isNonNegative(clip.startMs)) fail(`${clipLabel}: startMs phải >= 0`);
+      if (!isPositive(clip.durationMs)) fail(`${clipLabel}: durationMs phải > 0`);
+      ranges.push([clip.startMs, clip.startMs + clip.durationMs]);
+      if (track.kind === 'text') {
+        const text = (clip as { text?: unknown }).text;
+        if (typeof text !== 'string' || text === '') fail(`${clipLabel}: text không được rỗng`);
+        const color = (clip as { color?: unknown }).color;
+        if (color !== undefined && (typeof color !== 'string' || !HEX_COLOR.test(color))) {
+          fail(`${clipLabel}: color phải dạng #RRGGBB`);
+        }
+        return;
+      }
+      const mediaClip = clip as { assetId?: string; sourceStartMs?: number };
+      const asset = mediaClip.assetId === undefined ? undefined : assets.get(mediaClip.assetId);
+      if (!asset) fail(`${clipLabel}: assetId "${mediaClip.assetId}" không có trong assets`);
+      if (asset.type === 'image' && mediaClip.sourceStartMs !== undefined) {
+        fail(`${clipLabel}: ảnh không có sourceStartMs`);
+      }
+      if (asset.type === 'video') {
+        const sourceStart = mediaClip.sourceStartMs ?? 0;
+        if (!isNonNegative(sourceStart)) fail(`${clipLabel}: sourceStartMs phải >= 0`);
+        if (sourceStart + clip.durationMs > (asset.durationMs as number)) {
+          fail(`${clipLabel}: đoạn cắt vượt quá độ dài video "${asset.id}"`);
+        }
+      }
+    });
+    ranges.sort((a, b) => a[0] - b[0]);
+    ranges.forEach(([start], i) => {
+      const previous = ranges[i - 1];
+      if (previous && start < previous[1])
+        fail(`${label}: các clip chồng lên nhau, hãy đặt vào track khác`);
+    });
+  });
+}

@@ -1,0 +1,445 @@
+import { posix } from 'node:path';
+import {
+  COVER_FILE,
+  DRAFT_NEW_VERSION,
+  DRAFT_PATH_TOKEN,
+  DRAFT_VERSION,
+  FLOAT_KEYS,
+  MEDIA_DIR,
+  PHOTO_DURATION_US,
+  PLATFORM,
+  TEXT_DEFAULTS,
+  TEXT_RENDER_INDEX_BASE,
+} from './config';
+import { stringifyDraft } from './json';
+import { ClipLayout, MediaClip, TextClip, Timeline, TimelineAsset } from './types';
+
+export interface BuildContext {
+  draftId: string;
+  nowUs: number;
+  newId: () => string;
+  /** Tổng dung lượng media (byte), dùng cho draft_timeline_materials_size_. */
+  mediaBytes: number;
+}
+
+const msToUs = (ms: number): number => Math.round(ms * 1000);
+
+function mediaFileName(asset: TimelineAsset): string {
+  return posix.basename(asset.file);
+}
+
+function timelineDurationUs(timeline: Timeline): number {
+  let end = 0;
+  for (const track of timeline.tracks) {
+    for (const clip of track.clips) end = Math.max(end, msToUs(clip.startMs + clip.durationMs));
+  }
+  return end;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => c / 255) as [number, number, number];
+}
+
+function emptyMaterials(): Record<string, unknown[]> {
+  const keys = [
+    'ai_translates',
+    'audio_balances',
+    'audio_effects',
+    'audio_fades',
+    'audio_track_indexes',
+    'audios',
+    'beats',
+    'canvases',
+    'chromas',
+    'color_curves',
+    'common_mask',
+    'digital_human_model_dressing',
+    'digital_humans',
+    'drafts',
+    'effects',
+    'flowers',
+    'green_screens',
+    'handwrites',
+    'hsl',
+    'images',
+    'log_color_wheels',
+    'loudnesses',
+    'manual_beautys',
+    'manual_deformations',
+    'material_animations',
+    'material_colors',
+    'multi_language_refs',
+    'placeholder_infos',
+    'placeholders',
+    'plugin_effects',
+    'primary_color_wheels',
+    'realtime_denoises',
+    'shapes',
+    'smart_crops',
+    'smart_relights',
+    'sound_channel_mappings',
+    'speeds',
+    'stickers',
+    'tail_leaders',
+    'text_templates',
+    'texts',
+    'time_marks',
+    'transitions',
+    'video_effects',
+    'video_trackings',
+    'videos',
+    'vocal_beautifys',
+    'vocal_separations',
+  ];
+  return Object.fromEntries(keys.map((key) => [key, []]));
+}
+
+function speedMaterial(id: string) {
+  return { id, type: 'speed', speed: 1, mode: 0, curve_speed: null };
+}
+
+function videoMaterial(asset: TimelineAsset, id: string) {
+  return {
+    id,
+    local_material_id: '',
+    material_id: id,
+    material_name: mediaFileName(asset),
+    path: `${DRAFT_PATH_TOKEN}/${MEDIA_DIR}/${mediaFileName(asset)}`,
+    media_path: '',
+    type: asset.type === 'video' ? 'video' : 'photo',
+    width: asset.width,
+    height: asset.height,
+    duration: asset.type === 'video' ? msToUs(asset.durationMs as number) : PHOTO_DURATION_US,
+    audio_fade: null,
+    category_id: '',
+    category_name: 'local',
+    check_flag: 63487,
+    crop: {
+      upper_left_x: 0,
+      upper_left_y: 0,
+      upper_right_x: 1,
+      upper_right_y: 0,
+      lower_left_x: 0,
+      lower_left_y: 1,
+      lower_right_x: 1,
+      lower_right_y: 1,
+    },
+    crop_ratio: 'free',
+    crop_scale: 1,
+  };
+}
+
+function textMaterial(clip: TextClip, id: string) {
+  const text = clip.text.normalize('NFC');
+  const color = hexToRgb(clip.color ?? TEXT_DEFAULTS.color);
+  const style = {
+    range: [0, [...text].length],
+    size: clip.size ?? TEXT_DEFAULTS.size,
+    bold: clip.bold ?? TEXT_DEFAULTS.bold,
+    italic: false,
+    underline: false,
+    strokes: [],
+    fill: { alpha: 1, content: { render_type: 'solid', solid: { alpha: 1, color } } },
+  };
+  return {
+    id,
+    type: 'text',
+    alignment: 1,
+    typesetting: 0,
+    letter_spacing: 0,
+    line_spacing: 0.02,
+    line_feed: 1,
+    line_max_width: 0.9,
+    force_apply_line_max_width: false,
+    check_flag: 7,
+    global_alpha: 1,
+    content: stringifyDraft({ text, styles: [style] }, { floatKeys: FLOAT_KEYS, spaced: true }),
+  };
+}
+
+function segmentCommon(
+  id: string,
+  materialId: string,
+  startUs: number,
+  durationUs: number,
+  source: { start: number; duration: number } | null,
+  volume: number,
+  speedId: string,
+  layout: ClipLayout,
+  renderIndex: number,
+) {
+  const scale = layout.scale ?? 1;
+  return {
+    id,
+    material_id: materialId,
+    target_timerange: { start: startUs, duration: durationUs },
+    source_timerange: source,
+    speed: 1,
+    volume,
+    extra_material_refs: [speedId],
+    common_keyframes: [],
+    keyframe_refs: [],
+    clip: {
+      alpha: 1,
+      flip: { horizontal: false, vertical: false },
+      rotation: 0,
+      scale: { x: scale, y: scale },
+      transform: { x: layout.x ?? 0, y: layout.y ?? 0 },
+    },
+    uniform_scale: { on: true, value: 1 },
+    render_index: renderIndex,
+    track_render_index: 0,
+    track_attribute: 0,
+    visible: true,
+    reverse: false,
+    enable_adjust: true,
+    enable_color_correct_adjust: false,
+    enable_color_curves: true,
+    enable_color_match_adjust: false,
+    enable_color_wheels: true,
+    enable_lut: true,
+    enable_smart_color_adjust: false,
+    last_nonzero_volume: 1,
+  };
+}
+
+/** Mỗi asset có một material id, dùng chung cho draft_content.json và draft_meta_info.json. */
+export function assignMaterialIds(timeline: Timeline, newId: () => string): Map<string, string> {
+  return new Map(timeline.assets.map((asset) => [asset.id, newId()]));
+}
+
+/** Dựng nội dung draft_content.json. Timeline đã được validateTimeline. */
+export function buildDraftContent(
+  timeline: Timeline,
+  ctx: BuildContext,
+  materialIdByAsset: Map<string, string>,
+): string {
+  // Gán lại các mảng sẽ ghi để có kiểu chắc chắn; khóa đã có nên thứ tự trong JSON không đổi.
+  const videos: unknown[] = [];
+  const speeds: unknown[] = [];
+  const texts: unknown[] = [];
+  const materials = { ...emptyMaterials(), videos, speeds, texts };
+  for (const asset of timeline.assets) {
+    materials.videos.push(videoMaterial(asset, materialIdByAsset.get(asset.id) as string));
+  }
+  const assetById = new Map(timeline.assets.map((asset) => [asset.id, asset]));
+
+  let mediaTrackIndex = 0;
+  let textTrackIndex = 0;
+  const tracks = timeline.tracks.map((track, index) => {
+    const name = track.name ?? `Track ${String(index + 1).padStart(2, '0')}`;
+    const segments: unknown[] = [];
+    if (track.kind === 'media') {
+      const renderIndex = mediaTrackIndex++;
+      for (const clip of track.clips as MediaClip[]) {
+        const asset = assetById.get(clip.assetId) as TimelineAsset;
+        const speedId = ctx.newId();
+        materials.speeds.push(speedMaterial(speedId));
+        const durationUs = msToUs(clip.durationMs);
+        const sourceStart = asset.type === 'video' ? msToUs(clip.sourceStartMs ?? 0) : 0;
+        const segment = segmentCommon(
+          ctx.newId(),
+          materialIdByAsset.get(asset.id) as string,
+          msToUs(clip.startMs),
+          durationUs,
+          { start: sourceStart, duration: durationUs },
+          clip.volume ?? 0,
+          speedId,
+          clip.layout ?? {},
+          renderIndex,
+        );
+        segments.push({
+          ...segment,
+          is_tone_modify: false,
+          hdr_settings: { intensity: 1, mode: 1, nits: 1000 },
+        });
+      }
+    } else {
+      const renderIndex = TEXT_RENDER_INDEX_BASE + textTrackIndex++;
+      for (const clip of track.clips as TextClip[]) {
+        const speedId = ctx.newId();
+        materials.speeds.push(speedMaterial(speedId));
+        const textId = ctx.newId();
+        materials.texts.push(textMaterial(clip, textId));
+        segments.push(
+          segmentCommon(
+            ctx.newId(),
+            textId,
+            msToUs(clip.startMs),
+            msToUs(clip.durationMs),
+            null,
+            1,
+            speedId,
+            clip.layout ?? {},
+            renderIndex,
+          ),
+        );
+      }
+    }
+    return {
+      id: ctx.newId(),
+      type: track.kind === 'media' ? 'video' : 'text',
+      name,
+      attribute: 0,
+      flag: 0,
+      is_default_name: false,
+      segments,
+    };
+  });
+
+  const draft = {
+    canvas_config: {
+      width: timeline.canvas.width,
+      height: timeline.canvas.height,
+      ratio: 'original',
+      background: null,
+    },
+    color_space: 0,
+    config: {
+      adjust_max_index: 1,
+      attachment_info: [],
+      combination_max_index: 1,
+      export_range: null,
+      extract_audio_last_index: 1,
+      lyrics_recognition_id: '',
+      lyrics_sync: true,
+      lyrics_taskinfo: [],
+      maintrack_adsorb: true,
+      material_save_mode: 0,
+      multi_language_current: 'none',
+      multi_language_list: [],
+      multi_language_main: 'none',
+      multi_language_mode: 'none',
+      original_sound_last_index: 1,
+      record_audio_last_index: 1,
+      sticker_max_index: 1,
+      subtitle_keywords_config: null,
+      subtitle_recognition_id: '',
+      subtitle_sync: true,
+      subtitle_taskinfo: [],
+      system_font_list: [],
+      use_float_render: false,
+      video_mute: false,
+      zoom_info_params: null,
+    },
+    cover: COVER_FILE,
+    create_time: ctx.nowUs,
+    duration: timelineDurationUs(timeline),
+    extra_info: null,
+    fps: timeline.fps,
+    free_render_index_mode_on: false,
+    group_container: null,
+    id: ctx.draftId,
+    is_drop_frame_timecode: false,
+    keyframe_graph_list: [],
+    keyframes: {
+      adjusts: [],
+      audios: [],
+      effects: [],
+      filters: [],
+      handwrites: [],
+      stickers: [],
+      texts: [],
+      videos: [],
+    },
+    last_modified_platform: { ...PLATFORM },
+    lyrics_effects: [],
+    materials,
+    mutable_config: null,
+    name: timeline.name,
+    new_version: DRAFT_NEW_VERSION,
+    path: '',
+    platform: { ...PLATFORM },
+    relationships: [],
+    render_index_track_mode_on: false,
+    retouch_cover: null,
+    source: 'default',
+    static_cover_image_path: '',
+    time_marks: null,
+    tracks,
+    update_time: ctx.nowUs,
+    version: DRAFT_VERSION,
+  };
+  return stringifyDraft(draft, { floatKeys: FLOAT_KEYS });
+}
+
+/** Dựng nội dung draft_meta_info.json (media bin dùng './media/<file>'). */
+export function buildDraftMeta(
+  timeline: Timeline,
+  ctx: BuildContext,
+  materialIdByAsset: Map<string, string>,
+): string {
+  const files = timeline.assets.map((asset) => ({
+    id: materialIdByAsset.get(asset.id) as string,
+    metetype: asset.type === 'video' ? 'video' : 'photo',
+    file_Path: `./${MEDIA_DIR}/${mediaFileName(asset)}`,
+    extra_info: mediaFileName(asset),
+    duration: asset.type === 'video' ? msToUs(asset.durationMs as number) : PHOTO_DURATION_US,
+    width: asset.width,
+    height: asset.height,
+    create_time: ctx.nowUs,
+    import_time: ctx.nowUs,
+    roughcut_time_range: {
+      start: 0,
+      duration: asset.type === 'video' ? msToUs(asset.durationMs as number) : PHOTO_DURATION_US,
+    },
+    sub_time_range: { start: 0, duration: -1 },
+    type: 0,
+  }));
+  const meta = {
+    cloud_draft_cover: false,
+    cloud_draft_sync: false,
+    cloud_package_completed_time: '',
+    draft_cloud_capcut_purchase_info: '',
+    draft_cloud_last_action_download: false,
+    draft_cloud_package_type: '',
+    draft_cloud_purchase_info: '',
+    draft_cloud_template_id: '',
+    draft_cloud_tutorial_info: '',
+    draft_cloud_videocut_purchase_info: '',
+    draft_cover: COVER_FILE,
+    draft_deeplink_url: '',
+    draft_enterprise_info: {
+      draft_enterprise_extra: '',
+      draft_enterprise_id: '',
+      draft_enterprise_name: '',
+      enterprise_material: [],
+    },
+    draft_fold_path: '',
+    draft_id: ctx.draftId,
+    draft_is_ae_produce: false,
+    draft_is_ai_packaging_used: false,
+    draft_is_ai_shorts: false,
+    draft_is_ai_translate: false,
+    draft_is_article_video_draft: false,
+    draft_is_cloud_temp_draft: false,
+    draft_is_from_deeplink: 'false',
+    draft_is_invisible: false,
+    draft_materials: [
+      { type: 0, value: files },
+      { type: 1, value: [] },
+      { type: 2, value: [] },
+      { type: 3, value: [] },
+      { type: 6, value: [] },
+      { type: 7, value: [] },
+      { type: 8, value: [] },
+    ],
+    draft_materials_copied_info: [],
+    draft_name: timeline.name,
+    draft_new_version: '',
+    draft_removable_storage_device: '',
+    draft_root_path: '',
+    draft_segment_extra_info: [],
+    draft_timeline_materials_size_: ctx.mediaBytes,
+    draft_type: '',
+    tm_draft_cloud_completed: '',
+    tm_draft_cloud_entry_id: 0,
+    tm_draft_cloud_modified: 0,
+    tm_draft_removed: 0,
+    tm_duration: timelineDurationUs(timeline),
+    tm_draft_create: ctx.nowUs,
+    tm_draft_modified: ctx.nowUs,
+  };
+  return stringifyDraft(meta);
+}

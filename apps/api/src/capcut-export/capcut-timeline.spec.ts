@@ -1,0 +1,268 @@
+import type { ProjectTimeline } from '@ag-go-video-editor/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  toCapcutMediaFile,
+  toCapcutProjectName,
+  toCapcutTimeline,
+  type CapcutSourceAsset,
+} from './capcut-timeline';
+import { CapcutExportError, validateTimeline } from './core';
+
+const projectId = '5cbf2d54-14d9-43a0-9a7c-4739c0570243';
+const video: CapcutSourceAsset = {
+  id: '8a199cbc-55ae-4d41-8d14-84c67c0c7fc6',
+  kind: 'video',
+  filename: '20260629105134_1 The light of alhalla.mp4',
+  width: 1920,
+  height: 1080,
+  durationSeconds: 10,
+};
+const image: CapcutSourceAsset = {
+  id: '4e41883d-3e91-49d6-953c-f1dc4ab44df3',
+  kind: 'image',
+  filename: 'Ảnh đẹp.PNG',
+  width: 800,
+  height: 600,
+  durationSeconds: null,
+};
+const assets = new Map([video, image].map((asset) => [asset.id, asset]));
+
+function project(timeline: ProjectTimeline) {
+  return { id: projectId, name: 'Dự án chưa đặt tên', timeline };
+}
+
+describe('toCapcutProjectName', () => {
+  it('bỏ dấu tiếng Việt và gắn đầu id dự án', () => {
+    expect(toCapcutProjectName('Dự án chưa đặt tên', projectId)).toBe(
+      'Du_an_chua_dat_ten-5cbf2d54',
+    );
+  });
+
+  it('dùng tên mặc định khi tên không còn ký tự hợp lệ và không vượt 64 ký tự', () => {
+    expect(toCapcutProjectName('🎬🎬', projectId)).toBe('Du_an-5cbf2d54');
+    expect(toCapcutProjectName('a'.repeat(120), projectId)).toHaveLength(64);
+  });
+});
+
+describe('toCapcutMediaFile', () => {
+  it('tạo tên tệp ASCII duy nhất, giữ phần mở rộng viết thường', () => {
+    expect(toCapcutMediaFile(video)).toBe('20260629105134_1_The_light_of_alhalla-8a199cbc.mp4');
+    expect(toCapcutMediaFile(image)).toBe('Anh_dep-4e41883d.png');
+  });
+});
+
+describe('toCapcutTimeline', () => {
+  it('chuyển track, thời gian, vị trí, âm lượng và chữ sang timeline CapCut', () => {
+    const timeline = toCapcutTimeline(
+      project({
+        canvas: { width: 1080, height: 1920 },
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: video.id,
+                start: 0,
+                trimStart: 2,
+                trimEnd: 8,
+              },
+              { id: 'b', kind: 'image', assetId: image.id, start: 6, trimStart: 0, trimEnd: 5 },
+            ],
+          },
+          {
+            id: 'overlay',
+            muted: true,
+            clips: [
+              {
+                id: 'c',
+                kind: 'video',
+                assetId: video.id,
+                start: 1,
+                trimStart: 0,
+                trimEnd: 3,
+                transform: { scale: 0.5, x: 0.25, y: -0.5 },
+              },
+              {
+                id: 'd',
+                kind: 'text',
+                start: 4,
+                trimStart: 0,
+                trimEnd: 5,
+                transform: { scale: 1, x: 0, y: 0.6 },
+                text: { content: 'Xin chào', size: 12, color: '#ffcc00', bold: false },
+              },
+            ],
+          },
+        ],
+      }),
+      assets,
+    );
+
+    expect(timeline).toEqual({
+      name: 'Du_an_chua_dat_ten-5cbf2d54',
+      canvas: { width: 1080, height: 1920 },
+      fps: 30,
+      assets: [
+        {
+          id: video.id,
+          type: 'video',
+          file: '20260629105134_1_The_light_of_alhalla-8a199cbc.mp4',
+          width: 1920,
+          height: 1080,
+          durationMs: 10000,
+        },
+        {
+          id: image.id,
+          type: 'image',
+          file: 'Anh_dep-4e41883d.png',
+          width: 800,
+          height: 600,
+          durationMs: undefined,
+        },
+      ],
+      tracks: [
+        {
+          kind: 'media',
+          clips: [
+            {
+              assetId: video.id,
+              startMs: 0,
+              durationMs: 6000,
+              sourceStartMs: 2000,
+              volume: 1,
+              layout: { scale: 1, x: 0, y: 0 },
+            },
+            {
+              assetId: image.id,
+              startMs: 6000,
+              durationMs: 5000,
+              layout: { scale: 1, x: 0, y: 0 },
+            },
+          ],
+        },
+        {
+          kind: 'media',
+          clips: [
+            {
+              assetId: video.id,
+              startMs: 1000,
+              durationMs: 3000,
+              sourceStartMs: 0,
+              volume: 0,
+              layout: { scale: 0.5, x: 0.25, y: -0.5 },
+            },
+          ],
+        },
+        {
+          kind: 'text',
+          clips: [
+            {
+              text: 'Xin chào',
+              startMs: 4000,
+              durationMs: 5000,
+              size: 12,
+              color: '#FFCC00',
+              bold: false,
+              layout: { x: 0, y: 0.6 },
+            },
+          ],
+        },
+      ],
+    });
+    expect(() => validateTimeline(timeline)).not.toThrow();
+  });
+
+  it('mặc định khung 1920x1080 và bỏ chữ rỗng', () => {
+    const timeline = toCapcutTimeline(
+      project({
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              { id: 'a', kind: 'image', assetId: image.id, start: 0, trimStart: 0, trimEnd: 5 },
+            ],
+          },
+          {
+            id: 'texts',
+            muted: false,
+            clips: [
+              {
+                id: 't',
+                kind: 'text',
+                start: 0,
+                trimStart: 0,
+                trimEnd: 5,
+                text: { content: '  ', size: 10, color: '#FFFFFF', bold: true },
+              },
+            ],
+          },
+        ],
+      }),
+      assets,
+    );
+
+    expect(timeline.canvas).toEqual({ width: 1920, height: 1080 });
+    expect(timeline.tracks).toHaveLength(1);
+  });
+
+  it('cắt đoạn vượt độ dài video và sửa chồng 1ms do làm tròn', () => {
+    const shortVideo = { ...video, durationSeconds: 7.9996 };
+    const timeline = toCapcutTimeline(
+      project({
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: video.id,
+                start: 0.0004,
+                trimStart: 0,
+                trimEnd: 1.0002,
+              },
+              {
+                id: 'b',
+                kind: 'video',
+                assetId: video.id,
+                start: 1.0004,
+                trimStart: 6,
+                trimEnd: 8,
+              },
+            ],
+          },
+        ],
+      }),
+      new Map([[video.id, shortVideo]]),
+    );
+
+    expect(timeline.tracks[0]?.clips).toMatchObject([
+      { startMs: 0, durationMs: 1001, sourceStartMs: 0 },
+      { startMs: 1001, durationMs: 1998, sourceStartMs: 6001 },
+    ]);
+    expect(() => validateTimeline(timeline)).not.toThrow();
+  });
+
+  it('báo lỗi khi tệp đã bị xóa hoặc dự án trống', () => {
+    const missing = project({
+      tracks: [
+        {
+          id: 'main',
+          muted: false,
+          clips: [{ id: 'a', kind: 'video', assetId: 'gone', start: 0, trimStart: 0, trimEnd: 1 }],
+        },
+      ],
+    });
+
+    expect(() => toCapcutTimeline(missing, assets)).toThrow(CapcutExportError);
+    expect(() => toCapcutTimeline(missing, assets)).toThrow(/đã bị xóa/);
+    expect(() =>
+      toCapcutTimeline(project({ tracks: [{ id: 'main', muted: false, clips: [] }] }), assets),
+    ).toThrow(/chưa có clip/);
+  });
+});

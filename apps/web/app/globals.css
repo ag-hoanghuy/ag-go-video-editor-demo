@@ -344,6 +344,57 @@ video:focus-visible {
   border-color: #62e6d3;
 }
 
+.editor-topbar-actions {
+  display: flex;
+  justify-self: end;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.capcut-export {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.capcut-export-button {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: #f2f3f4;
+  color: #16171b;
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 750;
+  white-space: nowrap;
+  transition: background 140ms ease;
+}
+
+.capcut-export-button:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.capcut-export-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.capcut-export-error {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: max-content;
+  max-width: 280px;
+  padding: 8px 10px;
+  border: 1px solid #5a3436;
+  border-radius: 7px;
+  background: #2a1d1f;
+  color: #ffb4b4;
+  font-size: 0.66rem;
+  line-height: 1.45;
+}
+
 .editor-body {
   display: grid;
   grid-template-columns: 74px 330px minmax(0, 1fr);

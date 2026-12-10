@@ -10,6 +10,7 @@ import {
 } from '@dnd-kit/core';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
+import { CapcutExportButton } from './capcut-export-button';
 import { EditorDragOverlay } from './editor-drag-overlay';
 import { EditorTimeline } from './editor-timeline';
 import { MediaLibrary } from './media-library';
@@ -1722,11 +1723,18 @@ export function LocalVideoEditor() {
           onOpenProject={projectPersistence.openProject}
           onRenameProject={projectPersistence.renameProject}
         />
-        <ProjectSaveStatus
-          state={projectPersistence.saveState}
-          onReload={projectPersistence.reloadProject}
-          onRetry={projectPersistence.retrySave}
-        />
+        <div className="editor-topbar-actions">
+          <ProjectSaveStatus
+            state={projectPersistence.saveState}
+            onReload={projectPersistence.reloadProject}
+            onRetry={projectPersistence.retrySave}
+          />
+          <CapcutExportButton
+            projectId={projectPersistence.projectId}
+            hasClips={timelineTracks.some((track) => track.clips.length > 0)}
+            onSave={projectPersistence.saveNow}
+          />
+        </div>
       </TopBar>
       <DndContext
         sensors={sensors}

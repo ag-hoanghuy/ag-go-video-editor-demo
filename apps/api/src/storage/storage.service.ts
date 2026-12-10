@@ -131,6 +131,23 @@ export class StorageService {
     return response.Body.transformToByteArray();
   }
 
+  async readObject(objectKey: string): Promise<Uint8Array> {
+    const response = await this.client.send(
+      new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
+    );
+
+    if (!response.Body) {
+      throw new Error('R2 không trả về nội dung object.');
+    }
+
+    return response.Body.transformToByteArray();
+  }
+
+  // Chỉ gửi GET khi stream được đọc lần đầu: ZIP nhiều tệp không mở sẵn mọi kết nối tới R2.
+  openObjectStream(objectKey: string): Readable {
+    return Readable.from(this.readObjectChunks(objectKey), { objectMode: false });
+  }
+
   async uploadFile(options: UploadFileOptions): Promise<void> {
     const fileStats = await stat(options.filePath);
     const body = createReadStream(options.filePath);
@@ -288,6 +305,18 @@ export class StorageService {
         CORSConfiguration: { CORSRules: rules },
       }),
     );
+  }
+
+  private async *readObjectChunks(objectKey: string): AsyncGenerator<Buffer> {
+    const response = await this.client.send(
+      new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
+    );
+
+    if (!response.Body || !(response.Body instanceof Readable)) {
+      throw new Error('R2 không trả về stream cho tệp media.');
+    }
+
+    yield* response.Body;
   }
 
   private async sign(

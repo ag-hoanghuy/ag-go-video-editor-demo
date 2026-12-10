@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { join } from 'node:path';
 import { AssetsModule } from './assets/assets.module';
+import { CapcutExportModule } from './capcut-export/capcut-export.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { ProjectsModule } from './projects/projects.module';
@@ -18,6 +19,7 @@ import { RendersModule } from './renders/renders.module';
     AssetsModule,
     ProjectsModule,
     RendersModule,
+    CapcutExportModule,
   ],
 })
 export class AppModule {}

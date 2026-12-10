@@ -238,6 +238,7 @@ export function useProjectPersistence({
     projectName,
     projects,
     saveState,
+    saveNow,
     renameProject: (name: string) => {
       const trimmedName = name.trim();
 

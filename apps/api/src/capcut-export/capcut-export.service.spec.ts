@@ -1,0 +1,136 @@
+import 'reflect-metadata';
+import { BadRequestException } from '@nestjs/common';
+import type { ProjectResponse, ProjectTimeline } from '@ag-go-video-editor/shared';
+import { writeFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import type { Repository } from 'typeorm';
+import { describe, expect, it } from 'vitest';
+import type { AssetEntity } from '../assets/entities/asset.entity';
+import type { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import type { ProjectsService } from '../projects/projects.service';
+import type { StorageService } from '../storage/storage.service';
+import { CapcutExportService } from './capcut-export.service';
+
+const projectId = '5cbf2d54-14d9-43a0-9a7c-4739c0570243';
+const videoBytes = Buffer.from('VIDEO-BYTES-'.repeat(50));
+const thumbnailBytes = Buffer.from('THUMBNAIL-JPEG');
+
+const videoAsset = {
+  id: '8a199cbc-55ae-4d41-8d14-84c67c0c7fc6',
+  kind: 'video',
+  filename: 'clip.mp4',
+  sizeBytes: String(videoBytes.length),
+  storageKey: 'assets/video/original.mp4',
+  status: 'ready',
+  durationSeconds: 10,
+  width: 1920,
+  height: 1080,
+  thumbnailKey: 'assets/video/thumbnail.jpg',
+} as AssetEntity;
+
+function videoTimeline(assetId = videoAsset.id): ProjectTimeline {
+  return {
+    tracks: [
+      {
+        id: 'main',
+        muted: false,
+        clips: [{ id: 'a', kind: 'video', assetId, start: 0, trimStart: 1, trimEnd: 4 }],
+      },
+    ],
+  };
+}
+
+function setup(timeline: ProjectTimeline, assets: AssetEntity[] = [videoAsset]) {
+  const opened: string[] = [];
+  const readKeys: string[] = [];
+  const blankCovers: Array<{ width: number; height: number }> = [];
+  const projectsService = {
+    getProject: async (id: string) =>
+      ({ id, name: 'Phim thử', timeline }) as unknown as ProjectResponse,
+  };
+  const assetRepository = {
+    findBy: async () => assets.filter((asset) => asset.status === 'ready'),
+  };
+  const storageService = {
+    readObject: async (key: string) => {
+      readKeys.push(key);
+
+      if (key !== videoAsset.thumbnailKey) {
+        throw new Error('missing');
+      }
+
+      return new Uint8Array(thumbnailBytes);
+    },
+    openObjectStream: (key: string) => {
+      opened.push(key);
+      return Readable.from([videoBytes]);
+    },
+  };
+  const ffmpegService = {
+    createBlankImage: async (options: { outputPath: string; width: number; height: number }) => {
+      blankCovers.push({ width: options.width, height: options.height });
+      await writeFile(options.outputPath, 'BLANK-JPEG');
+    },
+  };
+  const service = new CapcutExportService(
+    projectsService as unknown as ProjectsService,
+    assetRepository as unknown as Repository<AssetEntity>,
+    storageService as unknown as StorageService,
+    ffmpegService as unknown as FfmpegService,
+  );
+
+  return { blankCovers, opened, readKeys, service };
+}
+
+async function readZip(stream: Readable): Promise<{ names: string[]; bytes: Buffer }> {
+  const names: string[] = [];
+  const chunks: Buffer[] = [];
+  stream.on('entry', (entry: { name: string }) => names.push(entry.name));
+
+  for await (const chunk of stream) {
+    chunks.push(Buffer.from(chunk as Buffer));
+  }
+
+  return { names, bytes: Buffer.concat(chunks) };
+}
+
+describe('CapcutExportService', () => {
+  it('tạo ZIP gồm hướng dẫn, draft, ảnh bìa từ thumbnail và tệp gốc lấy từ R2', async () => {
+    const { blankCovers, opened, readKeys, service } = setup(videoTimeline());
+
+    const file = await service.createExport(projectId);
+    const zip = await readZip(file.stream);
+
+    expect(file.fileName).toBe('Phim_thu-5cbf2d54.zip');
+    expect(zip.names).toEqual([
+      'HUONG-DAN.txt',
+      'Phim_thu-5cbf2d54/draft_content.json',
+      'Phim_thu-5cbf2d54/draft_meta_info.json',
+      'Phim_thu-5cbf2d54/draft_cover.jpg',
+      'Phim_thu-5cbf2d54/media/clip-8a199cbc.mp4',
+    ]);
+    expect(opened).toEqual([videoAsset.storageKey]);
+    expect(zip.bytes.includes(videoBytes)).toBe(true);
+    expect(readKeys).toEqual([videoAsset.thumbnailKey]);
+    expect(blankCovers).toEqual([]);
+  });
+
+  it('dùng ảnh bìa nền đen theo tỉ lệ khung khi dự án không có thumbnail video', async () => {
+    const { blankCovers, service } = setup(
+      { ...videoTimeline(), canvas: { width: 1080, height: 1920 } },
+      [{ ...videoAsset, thumbnailKey: null }],
+    );
+
+    const zip = await readZip((await service.createExport(projectId)).stream);
+
+    expect(blankCovers).toEqual([{ width: 360, height: 640 }]);
+    expect(zip.names).toContain('Phim_thu-5cbf2d54/draft_cover.jpg');
+  });
+
+  it('kiểm tra trước báo lỗi tiếng Việt khi tệp không còn sẵn sàng', async () => {
+    const { service } = setup(videoTimeline(), [{ ...videoAsset, status: 'failed' }]);
+
+    await expect(service.checkExport(projectId)).rejects.toThrow(BadRequestException);
+    await expect(service.checkExport(projectId)).rejects.toThrow(/đã bị xóa/);
+  });
+});

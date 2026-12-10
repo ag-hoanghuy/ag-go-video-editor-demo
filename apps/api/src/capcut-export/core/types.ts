@@ -1,0 +1,93 @@
+import type { Readable } from 'node:stream';
+
+/**
+ * Timeline đầu vào (trung gian). Web chỉ cần chuyển timeline của mình sang dạng này.
+ * Mọi mốc thời gian tính bằng mili-giây; module tự đổi sang micro-giây của CapCut.
+ */
+export interface Timeline {
+  /** Tên project = tên thư mục = tên hiển thị trong CapCut. Chỉ gồm A-Z a-z 0-9 _ - (tối đa 64 ký tự). */
+  name: string;
+  canvas: { width: number; height: number };
+  fps: number;
+  assets: TimelineAsset[];
+  /** Thứ tự mảng = thứ tự lớp: track đầu tiên nằm dưới cùng. */
+  tracks: TimelineTrack[];
+}
+
+export interface TimelineAsset {
+  id: string;
+  type: 'video' | 'image';
+  /** Đường dẫn tương đối tới file, do MediaSource giải quyết. Tên file (basename) phải duy nhất. */
+  file: string;
+  width: number;
+  height: number;
+  /** Bắt buộc với video. */
+  durationMs?: number;
+}
+
+export type TimelineTrack = MediaTrack | TextTrack;
+
+export interface MediaTrack {
+  kind: 'media';
+  name?: string;
+  clips: MediaClip[];
+}
+
+export interface TextTrack {
+  kind: 'text';
+  name?: string;
+  clips: TextClip[];
+}
+
+export interface MediaClip {
+  assetId: string;
+  startMs: number;
+  durationMs: number;
+  /** Chỉ dùng cho video: điểm bắt đầu cắt trong file nguồn. Mặc định 0. */
+  sourceStartMs?: number;
+  /** Mặc định 0. Đã kiểm trên CapCut 9.9.0.4252: 1 hiện 0,0 dB, 0 hiện -∞ dB. */
+  volume?: number;
+  layout?: ClipLayout;
+}
+
+export interface TextClip {
+  text: string;
+  startMs: number;
+  durationMs: number;
+  /** Mặc định 10 (đã kiểm). */
+  size?: number;
+  /** '#RRGGBB'. Mặc định '#FFFFFF' (đã kiểm). */
+  color?: string;
+  /** Mặc định true (đã kiểm). */
+  bold?: boolean;
+  layout?: Omit<ClipLayout, 'scale'>;
+}
+
+/** Đơn vị chuẩn hóa của CapCut: x, y thường trong khoảng -1..1, scale 1 = nguyên kích thước. */
+export interface ClipLayout {
+  scale?: number;
+  x?: number;
+  y?: number;
+}
+
+/** Nguồn media. Web thật có thể cài bằng stream tải từ storage thay vì đọc đĩa. */
+export interface MediaSource {
+  size(file: string): Promise<number>;
+  open(file: string): Readable;
+}
+
+export interface ExportOptions {
+  /** Ảnh bìa JPEG của project (bắt buộc; web có thể tạo từ khung hình đầu). */
+  cover: Buffer;
+  mediaSource: MediaSource;
+  /** Chỉ để test: cố định thời gian (micro-giây) và bộ sinh UUID. */
+  nowUs?: number;
+  idGenerator?: () => string;
+}
+
+export class CapcutExportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CapcutExportError';
+  }
+}
