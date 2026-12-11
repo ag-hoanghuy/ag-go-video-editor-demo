@@ -15,6 +15,7 @@ import {
   mainTimelineTrackId,
   moveTimelineClip,
   removeTimelineClipSide,
+  setTimelineClipSpeed,
   splitTimelineTrackClip,
   toggleTimelineTrackMute,
   trimTimelineTrackClip,
@@ -412,5 +413,91 @@ describe('track âm thanh', () => {
       volume: 0.5,
       fadeOut: 1,
     });
+  });
+});
+
+describe('tốc độ clip', () => {
+  it('track chính: 2× thì clip ngắn còn nửa, các clip phía sau dồn lên', () => {
+    const tracks = setTimelineClipSpeed(sampleTracks(), 'a', 2);
+
+    expect(tracks[0]?.clips[0]).toMatchObject({ id: 'a', speed: 2, trimStart: 0, trimEnd: 5 });
+    expect(starts(tracks[0])).toEqual([
+      ['a', 0],
+      ['b', 2.5],
+    ]);
+    // Track chính kết thúc ở 2,5 + 7 = 9,5; track phủ (D tới giây 10) không đổi.
+    expect(getTimelineTracksDuration(tracks.slice(0, 1))).toBe(9.5);
+  });
+
+  it('track phủ: chậm lại mà đè clip sau thì đẩy các clip phía sau lùi cùng một khoảng', () => {
+    // C (2–4) chạy 0,25× dài 8 giây, tới 10, đè D (8–10) 2 giây → D thành 10–12.
+    const slowed = setTimelineClipSpeed(sampleTracks(), 'c', 0.25);
+
+    expect(starts(slowed[1])).toEqual([
+      ['c', 2],
+      ['d', 10],
+    ]);
+
+    // Nhanh lên thì để lại khoảng trống, không kéo clip sau lại gần.
+    expect(starts(setTimelineClipSpeed(sampleTracks(), 'c', 2)[1])).toEqual([
+      ['c', 2],
+      ['d', 8],
+    ]);
+  });
+
+  it('kẹp 0,1–10×, 1× thì bỏ trường speed; ảnh và chữ không đổi tốc độ', () => {
+    expect(setTimelineClipSpeed(sampleTracks(), 'a', 50)[0]?.clips[0]?.speed).toBe(10);
+    expect(setTimelineClipSpeed(sampleTracks(), 'a', 0.01)[0]?.clips[0]?.speed).toBe(0.1);
+    expect(setTimelineClipSpeed(sampleTracks(), 'a', 1)[0]?.clips[0]?.speed).toBeUndefined();
+
+    const image = [{ id: mainTimelineTrackId, clips: [clip('i', 0, 0, 5, 'image')], muted: false }];
+    expect(setTimelineClipSpeed(image, 'i', 2)[0]?.clips[0]?.speed).toBeUndefined();
+  });
+
+  it('fade (giây trên timeline) bị kẹp về nửa độ dài mới khi tăng tốc', () => {
+    const withFade = updateTimelineClip(sampleTracks(), 'a', { fadeIn: 2, fadeOut: 1 });
+    // 5 giây nguồn chạy 4× còn 1,25 giây → fade tối đa 0,625.
+    const fast = setTimelineClipSpeed(withFade, 'a', 4)[0]?.clips[0];
+
+    expect(fast).toMatchObject({ fadeIn: 0.625, fadeOut: 0.625 });
+  });
+
+  it('tách clip 2× tại playhead: điểm cắt nguồn và vị trí nửa phải đúng', () => {
+    const tracks = setTimelineClipSpeed(sampleTracks(), 'a', 2);
+    // Playhead ở giây 1 của timeline = giây 2 của nguồn.
+    const target = getTimelineCutTarget(tracks, 1, null);
+
+    expect(target).toMatchObject({ sourceTime: 2 });
+
+    const split = splitTimelineTrackClip(tracks, 'a', 2, 'left', 'right');
+
+    expect(split?.[0]?.clips.slice(0, 2)).toEqual([
+      expect.objectContaining({ id: 'left', start: 0, trimStart: 0, trimEnd: 2, speed: 2 }),
+      expect.objectContaining({ id: 'right', start: 1, trimStart: 2, trimEnd: 5, speed: 2 }),
+    ]);
+    expect(starts(split?.[0])?.[2]).toEqual(['b', 2.5]);
+  });
+
+  it('cắt mép clip phủ 2×: mép trái dời theo nguồn chia tốc độ, không đè clip trước', () => {
+    const tracks = setTimelineClipSpeed(sampleTracks(), 'd', 2);
+    // D chạy 2×: nguồn 10–12, timeline 8–9. Cắt mép trái tới nguồn 11 → timeline bắt đầu 8,5.
+    const trimmed = trimTimelineTrackClip(tracks, 'd', 'start', 11, 30);
+
+    expect(trimmed[1]?.clips[1]).toMatchObject({ id: 'd', start: 8.5, trimStart: 11 });
+
+    // Kéo mép trái lùi xa: chỉ được tới hết clip C (giây 4) → nguồn 10 - (8 - 4) × 2 = 2.
+    const extended = trimTimelineTrackClip(tracks, 'd', 'start', 0, 30);
+
+    expect(extended[1]?.clips[1]).toMatchObject({ id: 'd', start: 4, trimStart: 2 });
+  });
+
+  it('đoạn phát track chính mang tốc độ; đổi tốc độ làm đổi cấu trúc phát', () => {
+    const tracks = setTimelineClipSpeed(sampleTracks(), 'a', 2);
+    const segments = getMainTrackPlaybackSegments(tracks);
+
+    expect(segments[0]).toMatchObject({ clipId: 'a', speed: 2 });
+    expect(
+      areTimelineSegmentsEquivalent(getMainTrackPlaybackSegments(sampleTracks()), segments),
+    ).toBe(false);
   });
 });

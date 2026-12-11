@@ -72,6 +72,7 @@ function timelineClipsEqual(left: TimelineClip[], right: TimelineClip[]): boolea
         clip.start === otherClip.start &&
         clip.trimStart === otherClip.trimStart &&
         clip.trimEnd === otherClip.trimEnd &&
+        clip.speed === otherClip.speed &&
         transformsEqual(clip.transform, otherClip.transform) &&
         textStylesEqual(clip.text, otherClip.text) &&
         clip.volume === otherClip.volume &&

@@ -15,6 +15,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { In, type Repository } from 'typeorm';
 import { AssetEntity } from '../assets/entities/asset.entity';
+import { getClipTimelineDuration } from '../project-export/clip-timing';
 import { ProjectEntity } from './entities/project.entity';
 
 export const defaultProjectName = 'Dự án chưa đặt tên';
@@ -161,7 +162,11 @@ export class ProjectsService {
           );
         }
 
-        if (clip.trimEnd - clip.trimStart < minimumClipDuration) {
+        if (clip.speed !== undefined && clip.kind !== 'video' && clip.kind !== 'audio') {
+          throw new BadRequestException('Chỉ clip video và âm thanh mới đổi được tốc độ.');
+        }
+
+        if (getClipTimelineDuration(clip) < minimumClipDuration) {
           throw new BadRequestException('Có clip ngắn hơn 0,1 giây hoặc điểm cắt không hợp lệ.');
         }
       }

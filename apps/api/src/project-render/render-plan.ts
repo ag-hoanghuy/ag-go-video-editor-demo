@@ -6,6 +6,7 @@ import type {
 } from '@ag-go-video-editor/shared';
 import type { AssetEntity } from '../assets/entities/asset.entity';
 import { getClipAudioSettings, type ClipAudioSettings } from '../project-export/clip-audio';
+import { getClipSpeed, getClipTimelineDuration } from '../project-export/clip-timing';
 
 export class RenderPlanError extends Error {
   constructor(message: string) {
@@ -18,6 +19,7 @@ export type RenderSourceAsset = Pick<AssetEntity, 'id' | 'kind'>;
 
 export type RenderAudioSettings = ClipAudioSettings;
 
+// duration là độ dài trên timeline; đoạn nguồn cần đọc dài duration × speed.
 export interface RenderMediaLayer {
   type: 'media';
   assetId: string;
@@ -25,6 +27,7 @@ export interface RenderMediaLayer {
   start: number;
   duration: number;
   sourceStart: number;
+  speed: number;
   transform: ProjectClipTransform;
   audio: RenderAudioSettings;
 }
@@ -35,6 +38,7 @@ export interface RenderAudioLayer {
   start: number;
   duration: number;
   sourceStart: number;
+  speed: number;
   audio: RenderAudioSettings;
 }
 
@@ -90,7 +94,8 @@ export function toRenderPlan(
     const layers: RenderTrack['layers'] = [];
 
     for (const clip of [...track.clips].sort((left, right) => left.start - right.start)) {
-      const duration = clip.trimEnd - clip.trimStart;
+      const duration = getClipTimelineDuration(clip);
+      const speed = getClipSpeed(clip);
       const transform = clip.transform ?? identityTransform;
 
       if (duration < minimumLayerDuration) {
@@ -123,6 +128,7 @@ export function toRenderPlan(
           start: clip.start,
           duration,
           sourceStart: clip.trimStart,
+          speed,
           audio,
         });
         continue;
@@ -135,6 +141,7 @@ export function toRenderPlan(
         start: clip.start,
         duration,
         sourceStart: asset.kind === 'video' ? clip.trimStart : 0,
+        speed: asset.kind === 'video' ? speed : 1,
         transform,
         audio,
       });

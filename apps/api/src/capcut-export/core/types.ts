@@ -52,9 +52,15 @@ export interface AudioTrack {
 export interface MediaClip {
   assetId: string;
   startMs: number;
+  /** Độ dài trên timeline. Đoạn nguồn dùng dài durationMs × speed. */
   durationMs: number;
   /** Dùng cho video và âm thanh: điểm bắt đầu cắt trong file nguồn. Mặc định 0. */
   sourceStartMs?: number;
+  /**
+   * Tốc độ 0,1..10 cho video và âm thanh, mặc định 1. Đã kiểm trên CapCut 9.9.0.4252: segment.speed,
+   * materials.speeds[].speed, source_timerange = target × speed; is_tone_modify false là giữ cao độ.
+   */
+  speed?: number;
   /**
    * Hệ số tuyến tính, mặc định 0. Đã kiểm trên CapCut 9.9.0.4252: 1 hiện 0,0 dB, 0 hiện -∞ dB,
    * CapCut lưu -6 dB thành 0,501.

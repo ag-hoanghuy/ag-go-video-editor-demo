@@ -43,6 +43,9 @@ function guideText(packageName: string): string {
     '- Màu nền của dự án là lớp Color Matte tên "Nền" ở track Video dưới cùng.',
     '- Premiere không nhận hiệu ứng lật từ tệp XML. Clip lật cả ngang lẫn dọc được xuất thành xoay thêm 180°;',
     '  clip chỉ lật một chiều cần thêm lại hiệu ứng Horizontal Flip hoặc Vertical Flip trong Premiere.',
+    '- Clip đổi tốc độ giữ đúng tốc độ và độ dài, nhưng Premiere đọc tệp XML thì tiếng bị đổi cao độ',
+    '  (nhanh thì giọng cao, chậm thì giọng trầm). Để giữ giọng như trên web: chọn clip, Clip > Speed/Duration,',
+    '  bỏ chọn "Lock pitch and speed".',
     '',
   ].join('\r\n');
 }

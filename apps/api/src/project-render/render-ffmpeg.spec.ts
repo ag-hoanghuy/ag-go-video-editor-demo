@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRenderArguments } from './render-ffmpeg';
+import { atempoFilters, buildRenderArguments } from './render-ffmpeg';
 import type { RenderAudioSettings, RenderPlan } from './render-plan';
 
 const fullVolume: RenderAudioSettings = { volume: 1, fadeIn: 0, fadeOut: 0 };
@@ -21,6 +21,7 @@ const plan: RenderPlan = {
           start: 0,
           duration: 4,
           sourceStart: 1.25,
+          speed: 1,
           transform: { scale: 1, x: 0, y: 0 },
           audio: { volume: 0.5, fadeIn: 1, fadeOut: 0.5 },
         },
@@ -31,6 +32,7 @@ const plan: RenderPlan = {
           start: 4,
           duration: 2.5,
           sourceStart: 0,
+          speed: 1,
           transform: { scale: 1, x: 0, y: 0 },
           audio: fullVolume,
         },
@@ -58,6 +60,7 @@ const plan: RenderPlan = {
           start: 2,
           duration: 3,
           sourceStart: 0,
+          speed: 1,
           transform: { scale: 0.4, x: 0.5, y: 0.5 },
           audio: fullVolume,
         },
@@ -68,6 +71,7 @@ const plan: RenderPlan = {
           start: 5,
           duration: 1,
           sourceStart: 0,
+          speed: 1,
           transform: { scale: 0.5, x: -0.5, y: 0 },
           audio: fullVolume,
         },
@@ -82,6 +86,7 @@ const plan: RenderPlan = {
           start: 1,
           duration: 5,
           sourceStart: 10,
+          speed: 1,
           audio: { volume: 1, fadeIn: 2, fadeOut: 0 },
         },
       ],
@@ -95,6 +100,7 @@ const plan: RenderPlan = {
           start: 0,
           duration: 2,
           sourceStart: 0,
+          speed: 1,
           audio: fullVolume,
         },
       ],
@@ -184,6 +190,7 @@ describe('buildRenderArguments', () => {
                 start: 0,
                 duration: 2,
                 sourceStart: 0,
+                speed: 1,
                 transform: { scale: 0.5, x: 0, y: 0, rotation: 90, flipX: true, opacity: 0.4 },
                 audio: fullVolume,
               },
@@ -194,6 +201,7 @@ describe('buildRenderArguments', () => {
                 start: 2,
                 duration: 2,
                 sourceStart: 0,
+                speed: 1,
                 transform: { scale: 0.5, x: 0, y: 0, flipY: true },
                 audio: fullVolume,
               },
@@ -218,5 +226,92 @@ describe('buildRenderArguments', () => {
     expect(styledFilters).toContain(
       '[1:v]scale=w=960:h=540:force_original_aspect_ratio=decrease,setsar=1,vflip,setpts=PTS-STARTPTS+2/TB[layer1]',
     );
+  });
+});
+
+describe('tốc độ clip trong MP4', () => {
+  // Video 2× dài 3 giây trên timeline (đọc 6 giây nguồn), nhạc 0,25× dài 4 giây (đọc 1 giây nguồn).
+  const speedPlan: RenderPlan = {
+    ...plan,
+    durationSeconds: 4,
+    tracks: [
+      {
+        muted: false,
+        layers: [
+          {
+            type: 'media',
+            assetId: 'main',
+            kind: 'video',
+            start: 0,
+            duration: 3,
+            sourceStart: 2,
+            speed: 2,
+            transform: { scale: 1, x: 0, y: 0 },
+            audio: { volume: 1, fadeIn: 0, fadeOut: 1 },
+          },
+        ],
+      },
+      {
+        muted: false,
+        layers: [
+          {
+            type: 'audio',
+            assetId: 'music',
+            start: 0,
+            duration: 4,
+            sourceStart: 10,
+            speed: 0.25,
+            audio: fullVolume,
+          },
+        ],
+      },
+    ],
+  };
+  const speedArgs = buildRenderArguments(
+    speedPlan,
+    {
+      mediaFiles: new Map([
+        ['main', 'media/main.mp4'],
+        ['music', 'media/nhac.mp3'],
+      ]),
+      audioAssetIds: new Set(['main']),
+      subtitleFiles: new Map(),
+      outputFile: 'output.mp4',
+    },
+    2,
+  );
+  const speedFilters = speedArgs[speedArgs.indexOf('-filter_complex') + 1]?.split(';') ?? [];
+
+  it('input đọc đoạn nguồn = độ dài trên timeline × tốc độ', () => {
+    expect(speedArgs.join(' ')).toContain(
+      '-threads 1 -ss 2 -t 6 -i media/main.mp4 -ss 10 -t 1 -i media/nhac.mp3',
+    );
+  });
+
+  it('hình nén mốc thời gian theo tốc độ; enable vẫn theo độ dài trên timeline', () => {
+    expect(speedFilters).toContain(
+      '[0:v]scale=w=1920:h=1080:force_original_aspect_ratio=decrease,setsar=1,setpts=(PTS-STARTPTS)/2+0/TB[layer0]',
+    );
+    expect(speedFilters.some((filter) => filter.includes("enable='gte(t,0)*lt(t,3)'"))).toBe(true);
+  });
+
+  it('tiếng đổi tốc độ bằng atempo (giữ cao độ) trước fade tính theo timeline', () => {
+    expect(speedFilters).toContain(
+      '[0:a]aformat=sample_rates=48000:channel_layouts=stereo,atempo=2,afade=t=out:st=2:d=1,adelay=delays=0:all=1[audio0]',
+    );
+    expect(speedFilters).toContain(
+      '[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atempo=0.5,atempo=0.5,adelay=delays=0:all=1[audio1]',
+    );
+  });
+
+  it('atempo tách thành chuỗi trong 0,5..2 và nhân lại đúng tốc độ', () => {
+    const product = (filters: string[]) =>
+      filters.reduce((value, filter) => value * Number(filter.split('=')[1]), 1);
+
+    expect(atempoFilters(1)).toEqual([]);
+    expect(atempoFilters(0.1)).toEqual(['atempo=0.5', 'atempo=0.5', 'atempo=0.5', 'atempo=0.8']);
+    expect(atempoFilters(10)).toEqual(['atempo=2', 'atempo=2', 'atempo=2', 'atempo=1.25']);
+    expect(product(atempoFilters(0.1))).toBeCloseTo(0.1);
+    expect(product(atempoFilters(7.3))).toBeCloseTo(7.3);
   });
 });

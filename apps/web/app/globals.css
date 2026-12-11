@@ -1526,6 +1526,14 @@ video:focus-visible,
   text-shadow: 0 1px 3px #000000;
 }
 
+/* Nhãn tốc độ khi clip không chạy 1× (như CapCut). */
+.timeline-clip-copy .timeline-clip-speed {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 55%);
+  color: #ffffff;
+}
+
 .timeline-drop-indicator {
   position: absolute;
   z-index: 5;

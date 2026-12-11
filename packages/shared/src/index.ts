@@ -165,9 +165,12 @@ export interface ProjectTimelineClip {
   start: number;
   trimStart: number;
   trimEnd: number;
+  // Tốc độ 0,1..10 cho clip video/nhạc (thiếu là 1). trimStart/trimEnd tính theo nguồn,
+  // độ dài trên timeline = (trimEnd - trimStart) / speed.
+  speed?: number;
   transform?: ProjectClipTransform;
   text?: ProjectTextStyle;
-  // Âm lượng 0..1 (thiếu là 1) và độ dài fade (giây, thiếu là 0) cho clip có tiếng.
+  // Âm lượng 0..1 (thiếu là 1) và độ dài fade (giây trên timeline, thiếu là 0) cho clip có tiếng.
   volume?: number;
   fadeIn?: number;
   fadeOut?: number;

@@ -97,6 +97,49 @@ describe('buildDraftContent với xoay, lật, độ trong suốt và màu nền
   });
 });
 
+describe('buildDraftContent với tốc độ', () => {
+  // Như mẫu CapCut 9.9.0.4252 tự lưu: video 2× dài 20 giây đọc 40 giây nguồn, nhạc 0,5×.
+  const { content } = build({
+    ...timeline,
+    tracks: [
+      { kind: 'media', clips: [{ assetId: 'v', startMs: 0, durationMs: 4000, speed: 2 }] },
+      {
+        kind: 'audio',
+        clips: [{ assetId: 'm', startMs: 0, durationMs: 6000, sourceStartMs: 1000, speed: 0.5 }],
+      },
+    ],
+  });
+  const speedById = new Map(
+    content.materials.speeds.map((speed: { id: string }) => [speed.id, speed]),
+  );
+
+  it('segment.speed, source_timerange = target × speed, material speed tham chiếu đầu tiên; giữ cao độ', () => {
+    const [videoTrack, audioTrack] = content.tracks;
+
+    expect(videoTrack.segments[0]).toMatchObject({
+      speed: 2,
+      target_timerange: { start: 0, duration: 4000000 },
+      source_timerange: { start: 0, duration: 8000000 },
+      is_tone_modify: false,
+    });
+    expect(audioTrack.segments[0]).toMatchObject({
+      speed: 0.5,
+      target_timerange: { start: 0, duration: 6000000 },
+      source_timerange: { start: 1000000, duration: 3000000 },
+    });
+    expect(speedById.get(videoTrack.segments[0].extra_material_refs[0])).toEqual({
+      id: videoTrack.segments[0].extra_material_refs[0],
+      type: 'speed',
+      speed: 2,
+      mode: 0,
+      curve_speed: null,
+    });
+    expect(speedById.get(audioTrack.segments[0].extra_material_refs[0])).toMatchObject({
+      speed: 0.5,
+    });
+  });
+});
+
 describe('buildDraftContent với âm thanh', () => {
   const { content, meta, materialIds } = build();
   const [videoTrack, audioTrack] = content.tracks;

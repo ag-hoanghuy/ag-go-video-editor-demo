@@ -1,6 +1,10 @@
 import {
   canSplitTimelineClip,
+  getClipOffsetAtSourceTime,
+  getClipSourceTimeAtOffset,
   getTimelineClipDuration,
+  maximumClipSpeed,
+  minimumClipSpeed,
   timelineComparisonEpsilon,
   trimTimelineClip,
   type TimelineClip,
@@ -8,6 +12,7 @@ import {
   type TimelineTextStyle,
   type TimelineTrimEdge,
 } from './timeline';
+import { getMaximumClipFade } from './timeline-audio';
 
 export interface TimelineTrack {
   id: string;
@@ -50,6 +55,7 @@ export interface TimelinePlaybackSegment {
   start: number;
   trimStart: number;
   trimEnd: number;
+  speed?: number;
   muted: boolean;
   volume?: number;
   fadeIn?: number;
@@ -116,6 +122,49 @@ export function updateTimelineClip(
     ...track,
     clips: track.clips.map((clip) => (clip.id === clipId ? { ...clip, ...changes } : clip)),
   }));
+}
+
+export function canChangeTimelineClipSpeed(clip: Pick<TimelineClip, 'kind'>): boolean {
+  return clip.kind === 'video' || clip.kind === 'audio';
+}
+
+/*
+ * Đổi tốc độ giữ nguyên đoạn nguồn, độ dài trên timeline đổi theo. Track chính tự dồn; track khác
+ * mà clip dài ra đè lên clip sau thì đẩy các clip phía sau trên track đó lùi lại cùng một khoảng.
+ */
+export function setTimelineClipSpeed(
+  tracks: readonly TimelineTrack[],
+  clipId: string,
+  requestedSpeed: number,
+): TimelineTrack[] {
+  const location = findTimelineClip(tracks, clipId);
+
+  if (!location || !canChangeTimelineClipSpeed(location.clip) || !Number.isFinite(requestedSpeed)) {
+    return [...tracks];
+  }
+
+  const speed = Math.min(maximumClipSpeed, Math.max(minimumClipSpeed, requestedSpeed));
+  const { clip, track, trackIndex, clipIndex } = location;
+  const resized: TimelineClip = { ...clip, speed: speed === 1 ? undefined : speed };
+  const maximumFade = getMaximumClipFade(resized);
+  const updatedClip: TimelineClip = {
+    ...resized,
+    ...(clip.fadeIn !== undefined ? { fadeIn: Math.min(clip.fadeIn, maximumFade) } : {}),
+    ...(clip.fadeOut !== undefined ? { fadeOut: Math.min(clip.fadeOut, maximumFade) } : {}),
+  };
+  const nextClip = trackIndex === 0 ? undefined : track.clips[clipIndex + 1];
+  const shift = nextClip ? Math.max(0, getTimelineClipEnd(updatedClip) - nextClip.start) : 0;
+  const clips = track.clips.map((item, index) => {
+    if (index === clipIndex) {
+      return updatedClip;
+    }
+
+    return shift > 0 && index > clipIndex ? { ...item, start: item.start + shift } : item;
+  });
+
+  return normalizeTracks(
+    tracks.map((item, index) => (index === trackIndex ? { ...item, clips } : item)),
+  );
 }
 
 export function getTimelineClipEnd(clip: TimelineClip): number {
@@ -355,12 +404,12 @@ export function trimTimelineTrackClip(
   if (edge === 'start') {
     const previousClip = isMainTrack ? undefined : track.clips[clipIndex - 1];
     const earliestStart = previousClip ? getTimelineClipEnd(previousClip) : 0;
-    requested = Math.max(requested, clip.trimStart - (clip.start - earliestStart));
+    requested = Math.max(requested, getClipSourceTimeAtOffset(clip, earliestStart - clip.start));
   } else if (!isMainTrack) {
     const nextClip = track.clips[clipIndex + 1];
 
     if (nextClip) {
-      requested = Math.min(requested, clip.trimStart + (nextClip.start - clip.start));
+      requested = Math.min(requested, getClipSourceTimeAtOffset(clip, nextClip.start - clip.start));
     }
   }
 
@@ -372,7 +421,10 @@ export function trimTimelineTrackClip(
 
   const movedClip =
     edge === 'start'
-      ? { ...trimmedClip, start: clip.start + (trimmedClip.trimStart - clip.trimStart) }
+      ? {
+          ...trimmedClip,
+          start: clip.start + getClipOffsetAtSourceTime(clip, trimmedClip.trimStart),
+        }
       : trimmedClip;
   const nextTracks = replaceTimelineClip(tracks, location, [movedClip]);
 
@@ -412,7 +464,7 @@ export function splitTimelineTrackClip(
     ...clip,
     id: rightClipId,
     trimStart: sourceTime,
-    start: clip.start + (sourceTime - clip.trimStart),
+    start: clip.start + getClipOffsetAtSourceTime(clip, sourceTime),
     fadeIn: undefined,
   };
 
@@ -434,7 +486,11 @@ export function removeTimelineClipSide(
   const { clip } = location;
   const trimmedClip: TimelineClip =
     side === 'left'
-      ? { ...clip, trimStart: sourceTime, start: clip.start + (sourceTime - clip.trimStart) }
+      ? {
+          ...clip,
+          trimStart: sourceTime,
+          start: clip.start + getClipOffsetAtSourceTime(clip, sourceTime),
+        }
       : { ...clip, trimEnd: sourceTime };
 
   return normalizeTracks(replaceTimelineClip(tracks, location, [trimmedClip]));
@@ -488,7 +544,7 @@ export function getTimelineCutTarget(
     return null;
   }
 
-  const sourceTime = candidate.clip.trimStart + (time - candidate.clip.start);
+  const sourceTime = getClipSourceTimeAtOffset(candidate.clip, time - candidate.clip.start);
 
   return canSplitTimelineClip(candidate.clip, sourceTime)
     ? { clip: candidate.clip, trackIndex: candidate.trackIndex, sourceTime }
@@ -549,13 +605,14 @@ export function getMainTrackPlaybackSegments(
     start: clip.start,
     trimStart: clip.trimStart,
     trimEnd: clip.trimEnd,
+    speed: clip.speed,
     muted: mainTrack?.muted ?? false,
     volume: clip.volume,
     fadeIn: clip.fadeIn,
     fadeOut: clip.fadeOut,
   }));
   const mainEnd = segments.reduce(
-    (end, segment) => Math.max(end, segment.start + segment.trimEnd - segment.trimStart),
+    (end, segment) => Math.max(end, segment.start + getTimelineClipDuration(segment)),
     0,
   );
 
@@ -591,7 +648,8 @@ export function areTimelineSegmentsEquivalent(
         segment.id === other.id &&
         segment.mediaId === other.mediaId &&
         segment.trimStart === other.trimStart &&
-        segment.trimEnd === other.trimEnd
+        segment.trimEnd === other.trimEnd &&
+        segment.speed === other.speed
       );
     })
   );

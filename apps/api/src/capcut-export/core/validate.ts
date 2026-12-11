@@ -3,6 +3,8 @@ import { NAME_PATTERN } from './config';
 import { CapcutExportError, Timeline, TimelineAsset } from './types';
 
 const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
+const MIN_SPEED = 0.1;
+const MAX_SPEED = 10;
 
 function fail(message: string): never {
   throw new CapcutExportError(message);
@@ -98,6 +100,7 @@ export function validateTimeline(timeline: Timeline): void {
       const mediaClip = clip as {
         assetId?: string;
         sourceStartMs?: number;
+        speed?: number;
         fadeInMs?: number;
         fadeOutMs?: number;
       };
@@ -113,6 +116,11 @@ export function validateTimeline(timeline: Timeline): void {
       if (asset.type === 'image' && mediaClip.sourceStartMs !== undefined) {
         fail(`${clipLabel}: ảnh không có sourceStartMs`);
       }
+      const speed = mediaClip.speed ?? 1;
+      if (!isPositive(speed) || speed < MIN_SPEED || speed > MAX_SPEED) {
+        fail(`${clipLabel}: speed phải trong khoảng ${MIN_SPEED}..${MAX_SPEED}`);
+      }
+      if (asset.type === 'image' && speed !== 1) fail(`${clipLabel}: ảnh không đổi được tốc độ`);
       const fadeInMs = mediaClip.fadeInMs ?? 0;
       const fadeOutMs = mediaClip.fadeOutMs ?? 0;
       if (!isNonNegative(fadeInMs) || !isNonNegative(fadeOutMs)) {
@@ -124,7 +132,7 @@ export function validateTimeline(timeline: Timeline): void {
       if (asset.type !== 'image') {
         const sourceStart = mediaClip.sourceStartMs ?? 0;
         if (!isNonNegative(sourceStart)) fail(`${clipLabel}: sourceStartMs phải >= 0`);
-        if (sourceStart + clip.durationMs > (asset.durationMs as number)) {
+        if (sourceStart + Math.round(clip.durationMs * speed) > (asset.durationMs as number)) {
           fail(`${clipLabel}: đoạn cắt vượt quá độ dài video "${asset.id}"`);
         }
       }

@@ -8,6 +8,7 @@ import type {
 import type { AssetEntity } from '../assets/entities/asset.entity';
 import type { MediaAudioInfo } from '../ffmpeg/ffmpeg.service';
 import { getClipAudioSettings } from '../project-export/clip-audio';
+import { getClipSpeed, getClipTimelineDuration } from '../project-export/clip-timing';
 import { toExportMediaFile, toExportProjectName } from '../project-export/export-names';
 
 export class PremiereExportError extends Error {
@@ -45,7 +46,10 @@ export interface PremiereMediaItem {
   assetId: string;
   startFrame: number;
   endFrame: number;
+  // Khung bắt đầu trong nguồn (chưa chia tốc độ).
   inFrame: number;
+  // Tốc độ khác 1 của clip video/nhạc; đoạn nguồn dài (endFrame - startFrame) × speed.
+  speed?: number;
   transform: ProjectClipTransform;
   audio: PremiereAudioLevels;
 }
@@ -136,19 +140,23 @@ interface FrameRange {
   inFrame: number;
 }
 
-// Làm tròn khung hình có thể khiến hai clip liền nhau chồng 1 khung; dời clip sau tới cuối clip trước.
+/*
+ * Làm tròn khung hình có thể khiến hai clip liền nhau chồng 1 khung; dời clip sau tới cuối clip trước
+ * (phần nguồn bị bỏ đi bằng khoảng dời × tốc độ). Đoạn nguồn không được vượt quá độ dài tệp.
+ */
 function toFrameRange(
   clip: ProjectTimelineClip,
   previousEndFrame: number,
   sourceFrames: number | null,
 ): FrameRange | null {
+  const speed = getClipSpeed(clip);
   const rawStartFrame = toFrames(clip.start);
   const startFrame = Math.max(rawStartFrame, previousEndFrame);
-  const inFrame = toFrames(clip.trimStart) + startFrame - rawStartFrame;
-  let endFrame = toFrames(clip.start + clip.trimEnd - clip.trimStart);
+  const inFrame = toFrames(clip.trimStart) + Math.round((startFrame - rawStartFrame) * speed);
+  let endFrame = toFrames(clip.start + getClipTimelineDuration(clip));
 
   if (sourceFrames !== null) {
-    endFrame = Math.min(endFrame, startFrame + sourceFrames - inFrame);
+    endFrame = Math.min(endFrame, startFrame + Math.floor((sourceFrames - inFrame) / speed));
   }
 
   return endFrame > startFrame ? { startFrame, endFrame, inFrame } : null;
@@ -213,12 +221,14 @@ export function toPremiereSequence(
       if (range) {
         const length = range.endFrame - range.startFrame;
         const { volume, fadeIn, fadeOut } = getClipAudioSettings(clip, length / premiereFps);
+        const speed = getClipSpeed(clip);
 
         items.push({
           type: 'media',
           assetId: item.assetId,
           ...range,
           inFrame: item.kind === 'image' ? 0 : range.inFrame,
+          ...(speed !== 1 ? { speed } : {}),
           transform,
           audio: { volume, fadeInFrames: toFrames(fadeIn), fadeOutFrames: toFrames(fadeOut) },
         });

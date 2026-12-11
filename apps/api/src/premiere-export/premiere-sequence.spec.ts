@@ -325,6 +325,47 @@ describe('toPremiereSequence', () => {
     expect(plain).not.toHaveProperty('background');
   });
 
+  it('tốc độ: độ dài trên timeline = nguồn chia tốc độ, khung vào theo nguồn; không vượt quá độ dài tệp', () => {
+    const sequence = toPremiereSequence(
+      project({
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: video.id,
+                start: 0,
+                trimStart: 2,
+                trimEnd: 8,
+                speed: 2,
+              },
+              {
+                id: 'b',
+                kind: 'video',
+                assetId: video.id,
+                start: 3,
+                trimStart: 9,
+                trimEnd: 10,
+                speed: 0.5,
+              },
+            ],
+          },
+        ],
+      }),
+      assets,
+      new Map(),
+    );
+
+    expect(sequence.tracks[0]?.items).toMatchObject([
+      { startFrame: 0, endFrame: 90, inFrame: 60, speed: 2 },
+      { startFrame: 90, endFrame: 150, inFrame: 270, speed: 0.5 },
+    ]);
+    expect(sequence.tracks[0]?.items[0]).not.toHaveProperty('speed', 1);
+  });
+
   it('báo lỗi tiếng Việt khi tệp đã bị xóa hoặc dự án trống', () => {
     const missing = project({
       tracks: [

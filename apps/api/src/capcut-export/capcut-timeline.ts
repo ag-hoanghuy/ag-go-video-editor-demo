@@ -6,6 +6,7 @@ import type {
 } from '@ag-go-video-editor/shared';
 import type { AssetEntity } from '../assets/entities/asset.entity';
 import { getClipAudioSettings } from '../project-export/clip-audio';
+import { getClipSpeed, getClipTimelineDuration } from '../project-export/clip-timing';
 import { toExportMediaFile, toExportProjectName } from '../project-export/export-names';
 import {
   CapcutExportError,
@@ -64,27 +65,33 @@ function toTimelineAsset(asset: CapcutSourceAsset): TimelineAsset {
 
 interface ClipTiming {
   startMs: number;
+  // Độ dài trên timeline; đoạn nguồn dài durationMs × speed.
   durationMs: number;
   sourceStartMs: number;
+  speed: number;
 }
 
-// Làm tròn mili-giây có thể khiến hai clip liền nhau chồng 1ms; dời clip sau tới cuối clip trước.
+/*
+ * Làm tròn mili-giây có thể khiến hai clip liền nhau chồng 1ms; dời clip sau tới cuối clip trước (phần
+ * nguồn bị bỏ đi bằng khoảng dời × tốc độ). Đoạn nguồn không được vượt quá độ dài tệp.
+ */
 function toClipTiming(
   clip: ProjectTimelineClip,
   previousEndMs: number,
   assetDurationMs: number | null,
 ): ClipTiming | null {
+  const speed = getClipSpeed(clip);
   const rawStartMs = toMs(clip.start);
   const startMs = Math.max(rawStartMs, previousEndMs);
-  const sourceStartMs = toMs(clip.trimStart) + startMs - rawStartMs;
-  let endMs = toMs(clip.start + clip.trimEnd - clip.trimStart);
+  const sourceStartMs = toMs(clip.trimStart) + Math.round((startMs - rawStartMs) * speed);
+  let endMs = toMs(clip.start + getClipTimelineDuration(clip));
 
   if (assetDurationMs !== null) {
-    endMs = Math.min(endMs, startMs + Math.floor(assetDurationMs - sourceStartMs));
+    endMs = Math.min(endMs, startMs + Math.floor((assetDurationMs - sourceStartMs) / speed));
   }
 
   const durationMs = endMs - startMs;
-  return durationMs > 0 ? { startMs, durationMs, sourceStartMs } : null;
+  return durationMs > 0 ? { startMs, durationMs, sourceStartMs, speed } : null;
 }
 
 // Chỉ ghi xoay, độ trong suốt, lật khi khác mặc định; core tự điền mặc định như bản đã kiểm.
@@ -154,6 +161,7 @@ export function toCapcutTimeline(
             startMs: timing.startMs,
             durationMs: timing.durationMs,
             sourceStartMs: timing.sourceStartMs,
+            ...(timing.speed !== 1 ? { speed: timing.speed } : {}),
             ...toClipAudio(clip, timing.durationMs, track.muted),
           });
           audioEndMs = timing.startMs + timing.durationMs;
@@ -211,6 +219,7 @@ export function toCapcutTimeline(
         ...(asset.type === 'video'
           ? {
               sourceStartMs: timing.sourceStartMs,
+              ...(timing.speed !== 1 ? { speed: timing.speed } : {}),
               ...toClipAudio(clip, timing.durationMs, track.muted),
             }
           : {}),

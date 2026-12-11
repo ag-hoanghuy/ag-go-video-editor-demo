@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canSplitTimelineClip,
   clampTimelinePixelsPerSecond,
   formatTimelineRulerLabel,
+  getClipOffsetAtSourceTime,
+  getClipSourceTimeAtOffset,
+  getTimelineClipDuration,
+  getTimelineClipSpeed,
   getTimelineContentXFromTime,
   getTimelineFitPixelsPerSecond,
   getTimelinePositionAtTime,
@@ -172,5 +177,49 @@ describe('trimTimelineClip', () => {
 
     expect(leftTrimmed.trimEnd - leftTrimmed.trimStart).toBeCloseTo(minimumTimelineClipDuration);
     expect(rightTrimmed.trimEnd - rightTrimmed.trimStart).toBeCloseTo(minimumTimelineClipDuration);
+  });
+});
+
+describe('tốc độ clip', () => {
+  const fast: TimelineSourceRange = {
+    id: 'f',
+    mediaId: 'media-b',
+    trimStart: 2,
+    trimEnd: 8,
+    speed: 2,
+  };
+  const slow: TimelineSourceRange = {
+    id: 's',
+    mediaId: 'media-a',
+    trimStart: 0,
+    trimEnd: 2,
+    speed: 0.5,
+  };
+
+  it('độ dài trên timeline = đoạn nguồn chia tốc độ; thiếu hoặc sai thì coi là 1×, kẹp 0,1–10', () => {
+    expect(getTimelineClipDuration(fast)).toBe(3);
+    expect(getTimelineClipDuration(slow)).toBe(4);
+    expect(getTimelineClipSpeed({})).toBe(1);
+    expect(getTimelineClipSpeed({ speed: Number.NaN })).toBe(1);
+    expect(getTimelineClipSpeed({ speed: 40 })).toBe(10);
+  });
+
+  it('quy đổi qua lại giữa vị trí trên timeline và thời điểm của nguồn', () => {
+    expect(getClipSourceTimeAtOffset(fast, 1.5)).toBe(5);
+    expect(getClipOffsetAtSourceTime(fast, 5)).toBe(1.5);
+
+    // fast 0–3, slow 3–7: giây 4 của timeline là giây 0,5 của nguồn slow.
+    const position = getTimelinePositionAtTime([fast, slow], 4, mediaDurations);
+
+    expect(position).toMatchObject({ clipIndex: 1, clipStart: 3, clipEnd: 7, localOffset: 1 });
+    expect(position?.sourceTime).toBe(0.5);
+  });
+
+  it('độ dài tối thiểu 0,1 giây tính trên timeline: clip 10× cần ít nhất 1 giây nguồn', () => {
+    const veryFast: TimelineSourceRange = { ...fast, speed: 10 };
+
+    expect(trimTimelineClip(veryFast, 'end', 2.2, 12).trimEnd).toBe(3);
+    expect(canSplitTimelineClip(veryFast, 2.5)).toBe(false);
+    expect(canSplitTimelineClip(veryFast, 4)).toBe(true);
   });
 });

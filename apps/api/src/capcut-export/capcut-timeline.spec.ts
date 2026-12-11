@@ -288,6 +288,66 @@ describe('toCapcutTimeline', () => {
     expect(() => validateTimeline({ ...timeline, background: 'yellow' })).toThrow(/#RRGGBB/);
   });
 
+  it('tốc độ: durationMs là độ dài trên timeline, đoạn nguồn = durationMs × speed; 1× không ghi speed', () => {
+    const timeline = toCapcutTimeline(
+      project({
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: video.id,
+                start: 0,
+                trimStart: 2,
+                trimEnd: 8,
+                speed: 2,
+              },
+              { id: 'b', kind: 'video', assetId: video.id, start: 3, trimStart: 0, trimEnd: 1 },
+            ],
+          },
+          {
+            id: 'music',
+            kind: 'audio',
+            muted: false,
+            clips: [
+              {
+                id: 'm',
+                kind: 'audio',
+                assetId: music.id,
+                start: 0,
+                trimStart: 30,
+                trimEnd: 32,
+                speed: 0.5,
+              },
+            ],
+          },
+        ],
+      }),
+      assets,
+    );
+
+    expect(timeline.tracks[0]?.clips).toMatchObject([
+      { startMs: 0, durationMs: 3000, sourceStartMs: 2000, speed: 2 },
+      { startMs: 3000, durationMs: 1000, sourceStartMs: 0 },
+    ]);
+    expect(timeline.tracks[0]?.clips[1]).not.toHaveProperty('speed');
+    expect(timeline.tracks[1]?.clips[0]).toMatchObject({
+      durationMs: 4000,
+      sourceStartMs: 30000,
+      speed: 0.5,
+    });
+    expect(() => validateTimeline(timeline)).not.toThrow();
+    // Đoạn nguồn 2 giây × 0,5 vượt quá tệp 32 giây nếu bắt đầu ở 31 giây.
+    const overrun = structuredClone(timeline);
+    (overrun.tracks[1]!.clips[0] as MediaClip).sourceStartMs = 31000;
+    expect(() => validateTimeline(overrun)).toThrow(/vượt quá/);
+    (overrun.tracks[1]!.clips[0] as MediaClip).speed = 20;
+    expect(() => validateTimeline(overrun)).toThrow(/speed/);
+  });
+
   it('mặc định khung 1920x1080 và bỏ chữ rỗng', () => {
     const timeline = toCapcutTimeline(
       project({

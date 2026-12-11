@@ -139,13 +139,45 @@ function fileElement(
   return `<file id="${id}"><name>${escapeXml(item.file)}</name><pathurl>${premiereMediaDirectory}/${escapeXml(item.file)}</pathurl>${rate}<duration>${item.durationFrames}</duration><media>${video}${audio}</media></file>`;
 }
 
+/*
+ * Clip đổi tốc độ: Premiere 27.0.1 tự xuất duration, in, out theo khung đã chia tốc độ (2× dài 20 s đọc
+ * 40 s nguồn thì in..out = 0..600) và vẫn giữ file duration theo nguồn.
+ */
+function scaledInFrame(item: PremiereMediaItem): number {
+  return Math.round(item.inFrame / (item.speed ?? 1));
+}
+
+function scaledDuration(item: PremiereMediaItem, media: PremiereMedia): number {
+  return Math.round(media.durationFrames / (item.speed ?? 1));
+}
+
 function clipTiming(
   item: PremiereMediaItem | PremiereTextItem,
   sequence: PremiereSequence,
 ): string {
   const length = item.endFrame - item.startFrame;
-  const inFrame = item.type === 'media' ? item.inFrame : 0;
+  const inFrame = item.type === 'media' ? scaledInFrame(item) : 0;
   return `${rateElement(sequence.fps)}<start>${item.startFrame}</start><end>${item.endFrame}</end><in>${inFrame}</in><out>${inFrame + length}</out>`;
+}
+
+/*
+ * Tốc độ như Premiere 27.0.1 tự xuất (Clip Speed/Duration): bộ lọc Time Remap với speed theo phần trăm
+ * và graphdict ánh xạ thẳng từ khung đã chia tốc độ sang khung nguồn trên cả tệp.
+ */
+function timeRemapFilter(
+  item: PremiereMediaItem,
+  media: PremiereMedia,
+  mediaType: 'video' | 'audio',
+): string {
+  if (item.speed === undefined || item.speed === 1) {
+    return '';
+  }
+
+  const duration = scaledDuration(item, media);
+  const parameter = (id: string, body: string) =>
+    `<parameter authoringApp="PremierePro"><parameterid>${id}</parameterid><name>${id}</name>${body}</parameter>`;
+
+  return `<filter><effect><name>Time Remap</name><effectid>timeremap</effectid><effectcategory>motion</effectcategory><effecttype>motion</effecttype><mediatype>${mediaType}</mediatype>${parameter('variablespeed', '<valuemin>0</valuemin><valuemax>1</valuemax><value>0</value>')}${parameter('speed', `<valuemin>-100000</valuemin><valuemax>100000</valuemax><value>${formatNumber(item.speed * 100)}</value>`)}${parameter('reverse', '<value>FALSE</value>')}${parameter('frameblending', '<value>FALSE</value>')}${parameter('graphdict', `<valuemin>0</valuemin><valuemax>${media.durationFrames}</valuemax><value>0</value><keyframe><when>0</when><value>0</value><speedvirtualkf>TRUE</speedvirtualkf><speedkfin>TRUE</speedkfin></keyframe><keyframe><when>${duration}</when><value>${media.durationFrames}</value><speedvirtualkf>TRUE</speedvirtualkf><speedkfout>TRUE</speedkfout></keyframe><interpolation><name>FCPCurve</name></interpolation>`)}</effect></filter>`;
 }
 
 function textItem(item: PremiereTextItem, id: string, sequence: PremiereSequence): string {
@@ -176,15 +208,18 @@ function audioLevelsFilter(item: PremiereMediaItem, muted: boolean): string {
     return '';
   }
 
-  const outFrame = item.inFrame + item.endFrame - item.startFrame;
+  // Mốc keyframe luôn theo khung nguồn (đã kiểm trên Premiere 27.0.1 với clip 2×), nên độ dài nhân tốc độ.
+  const speed = item.speed ?? 1;
+  const toSource = (frames: number) => Math.round(frames * speed);
+  const outFrame = item.inFrame + toSource(item.endFrame - item.startFrame);
   const points: Array<[number, number]> = [];
 
   if (fadeInFrames > 0) {
-    points.push([item.inFrame, 0], [item.inFrame + fadeInFrames, volume]);
+    points.push([item.inFrame, 0], [item.inFrame + toSource(fadeInFrames), volume]);
   }
 
   if (fadeOutFrames > 0) {
-    points.push([outFrame - fadeOutFrames, volume], [outFrame, 0]);
+    points.push([outFrame - toSource(fadeOutFrames), volume], [outFrame, 0]);
   }
 
   const keyframes = points
@@ -207,7 +242,7 @@ function audioClipItem(
   links: string,
   sequence: PremiereSequence,
 ): string {
-  return `<clipitem id="${id}"><name>${escapeXml(media.file)}</name><enabled>TRUE</enabled><duration>${media.durationFrames}</duration>${clipTiming(item, sequence)}${file}<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>${audioLevelsFilter(item, muted)}${links}</clipitem>`;
+  return `<clipitem id="${id}"><name>${escapeXml(media.file)}</name><enabled>TRUE</enabled><duration>${scaledDuration(item, media)}</duration>${clipTiming(item, sequence)}${file}<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>${audioLevelsFilter(item, muted)}${timeRemapFilter(item, media, 'audio')}${links}</clipitem>`;
 }
 
 export function buildPremiereXml(sequence: PremiereSequence): string {
@@ -280,7 +315,7 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
       const name = escapeXml(media.file);
 
       videoItems.push(
-        `<clipitem id="${id}"><name>${name}</name><enabled>TRUE</enabled><duration>${media.durationFrames}</duration>${clipTiming(item, sequence)}${fileElement(media, sequence, writtenFiles)}${motionFilter(item.transform, media.width, media.height, sequence)}${opacityFilter(item.transform)}${links}</clipitem>`,
+        `<clipitem id="${id}"><name>${name}</name><enabled>TRUE</enabled><duration>${scaledDuration(item, media)}</duration>${clipTiming(item, sequence)}${fileElement(media, sequence, writtenFiles)}${motionFilter(item.transform, media.width, media.height, sequence)}${opacityFilter(item.transform)}${timeRemapFilter(item, media, 'video')}${links}</clipitem>`,
       );
 
       if (media.audio) {

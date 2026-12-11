@@ -1,4 +1,4 @@
-import type { TimelineClip } from './timeline';
+import { getClipOffsetAtSourceTime, getTimelineClipDuration, type TimelineClip } from './timeline';
 
 // Fade dài nhất cho phép trên bảng thuộc tính; máy chủ cũng kiểm giới hạn này.
 export const maximumClipFadeSeconds = 10;
@@ -9,15 +9,20 @@ export interface TimelineAudioSettings {
   fadeOut: number;
 }
 
-type AudioRange = Pick<TimelineClip, 'trimStart' | 'trimEnd' | 'volume' | 'fadeIn' | 'fadeOut'>;
+type AudioRange = Pick<
+  TimelineClip,
+  'trimStart' | 'trimEnd' | 'speed' | 'volume' | 'fadeIn' | 'fadeOut'
+>;
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-// Fade không dài quá nửa clip: clip bị cắt ngắn sau khi đặt fade vẫn còn đoạn nghe đủ to.
-export function getMaximumClipFade(clip: Pick<TimelineClip, 'trimStart' | 'trimEnd'>): number {
-  return Math.min(maximumClipFadeSeconds, Math.max(0, clip.trimEnd - clip.trimStart) / 2);
+// Fade tính theo giây trên timeline, không dài quá nửa clip: clip bị cắt ngắn vẫn còn đoạn nghe đủ to.
+export function getMaximumClipFade(
+  clip: Pick<TimelineClip, 'trimStart' | 'trimEnd' | 'speed'>,
+): number {
+  return Math.min(maximumClipFadeSeconds, getTimelineClipDuration(clip) / 2);
 }
 
 export function getClipAudioSettings(clip: AudioRange): TimelineAudioSettings {
@@ -33,8 +38,8 @@ export function getClipAudioSettings(clip: AudioRange): TimelineAudioSettings {
 // Mức tiếng 0..1 tại một thời điểm của nguồn: âm lượng nhân với đoạn tăng/giảm tuyến tính của fade.
 export function getClipAudioGain(clip: AudioRange, sourceTime: number): number {
   const { volume, fadeIn, fadeOut } = getClipAudioSettings(clip);
-  const duration = Math.max(0, clip.trimEnd - clip.trimStart);
-  const offset = clamp(sourceTime - clip.trimStart, 0, duration);
+  const duration = getTimelineClipDuration(clip);
+  const offset = clamp(getClipOffsetAtSourceTime(clip, sourceTime), 0, duration);
   let gain = volume;
 
   if (fadeIn > 0 && offset < fadeIn) {

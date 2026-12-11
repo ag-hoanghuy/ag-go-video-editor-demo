@@ -1,5 +1,6 @@
 import {
   clampTimelineTime,
+  getClipOffsetAtSourceTime,
   getTimelineClipDuration,
   getTimelineClipStart,
   getTimelineDuration,
@@ -91,7 +92,10 @@ export function getTimelineTimeFromPlaybackSource(
   const clipDuration = getTimelineClipDuration(clip);
   const clipStart = getTimelineClipStart(clips, clipIndex);
   const safeSourceTime = Number.isFinite(sourceTime) ? sourceTime : clip.trimStart;
-  const localOffset = Math.min(Math.max(safeSourceTime - clip.trimStart, 0), clipDuration);
+  const localOffset = Math.min(
+    Math.max(getClipOffsetAtSourceTime(clip, safeSourceTime), 0),
+    clipDuration,
+  );
 
   return clampTimelineTime(clipStart + localOffset, getTimelineDuration(clips));
 }

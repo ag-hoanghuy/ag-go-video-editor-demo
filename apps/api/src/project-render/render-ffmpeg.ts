@@ -16,9 +16,39 @@ function formatNumber(value: number): string {
   return Number(value.toFixed(4)).toString();
 }
 
+// Độ dài đoạn nguồn cần đọc của một lớp (giây).
+function sourceDuration(layer: RenderMediaLayer | RenderAudioLayer): string {
+  return formatNumber(layer.duration * layer.speed);
+}
+
 /*
- * Tiếng của clip: đưa về 48 kHz stereo, áp âm lượng và fade theo thời gian trong clip (input đã bắt đầu
- * từ điểm cắt nên mốc 0 là đầu clip), rồi dời tới vị trí trên timeline.
+ * atempo đổi tốc độ mà giữ cao độ giọng. FFmpeg cũ chỉ nhận 0,5..2 cho mỗi atempo nên tách thành chuỗi
+ * nhân lại đúng tốc độ (ví dụ 0,1 = 0,5 × 0,5 × 0,5 × 0,8).
+ */
+export function atempoFilters(speed: number): string[] {
+  const filters: string[] = [];
+  let remaining = speed;
+
+  while (remaining < 0.5) {
+    filters.push('atempo=0.5');
+    remaining /= 0.5;
+  }
+
+  while (remaining > 2) {
+    filters.push('atempo=2');
+    remaining /= 2;
+  }
+
+  if (Math.abs(remaining - 1) > 0.0001) {
+    filters.push(`atempo=${formatNumber(remaining)}`);
+  }
+
+  return filters;
+}
+
+/*
+ * Tiếng của clip: đưa về 48 kHz stereo, đổi tốc độ, áp âm lượng và fade theo thời gian trong clip trên
+ * timeline (input đã bắt đầu từ điểm cắt nên mốc 0 là đầu clip), rồi dời tới vị trí trên timeline.
  */
 function audioFilter(
   input: number,
@@ -26,7 +56,10 @@ function audioFilter(
   label: number,
 ): string {
   const { volume, fadeIn, fadeOut } = layer.audio;
-  const chain = [`aformat=sample_rates=${audioSampleRate}:channel_layouts=stereo`];
+  const chain = [
+    `aformat=sample_rates=${audioSampleRate}:channel_layouts=stereo`,
+    ...atempoFilters(layer.speed),
+  ];
 
   if (volume < 1) {
     chain.push(`volume=${formatNumber(volume)}`);
@@ -71,15 +104,29 @@ function appearanceFilters(layer: RenderMediaLayer): string[] {
 }
 
 function mediaInput(layer: RenderMediaLayer, file: string, fps: number): string[] {
-  const duration = formatNumber(layer.duration);
-
   /*
    * -ss trước -i: ffmpeg nhảy thẳng tới đoạn cần dùng; ảnh lặp thành video đủ dài clip.
    * Mỗi video giải mã 1 luồng vì nhiều lớp video giải mã cùng lúc.
    */
   return layer.kind === 'video'
-    ? ['-threads', '1', '-ss', formatNumber(layer.sourceStart), '-t', duration, '-i', file]
-    : ['-loop', '1', '-framerate', String(fps), '-t', duration, '-i', file];
+    ? [
+        '-threads',
+        '1',
+        '-ss',
+        formatNumber(layer.sourceStart),
+        '-t',
+        sourceDuration(layer),
+        '-i',
+        file,
+      ]
+    : ['-loop', '1', '-framerate', String(fps), '-t', formatNumber(layer.duration), '-i', file];
+}
+
+// Dời khung hình tới vị trí trên timeline; clip đổi tốc độ thì giãn/nén mốc thời gian theo tốc độ.
+function timingFilter(layer: RenderMediaLayer, start: string): string {
+  return layer.speed === 1
+    ? `setpts=PTS-STARTPTS+${start}/TB`
+    : `setpts=(PTS-STARTPTS)/${formatNumber(layer.speed)}+${start}/TB`;
 }
 
 /*
@@ -126,7 +173,7 @@ export function buildRenderArguments(
           '-ss',
           formatNumber(layer.sourceStart),
           '-t',
-          formatNumber(layer.duration),
+          sourceDuration(layer),
           '-i',
           file,
         );
@@ -148,7 +195,7 @@ export function buildRenderArguments(
         `scale=w=${boxWidth}:h=${boxHeight}:force_original_aspect_ratio=decrease`,
         'setsar=1',
         ...appearanceFilters(layer),
-        `setpts=PTS-STARTPTS+${start}/TB`,
+        timingFilter(layer, start),
       ];
 
       inputs.push(...mediaInput(layer, file, plan.fps));

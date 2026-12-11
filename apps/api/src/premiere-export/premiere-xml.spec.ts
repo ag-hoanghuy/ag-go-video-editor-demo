@@ -316,3 +316,66 @@ describe('buildPremiereXml', () => {
     });
   });
 });
+
+describe('buildPremiereXml với tốc độ', () => {
+  // Như mẫu Premiere 27.0.1 tự xuất: video 40 giây (1200 khung) chạy 2× dài 600 khung trên timeline.
+  const fast: PremiereSequence = {
+    ...sequence,
+    media: [{ ...sequence.media[0]!, durationFrames: 1200 }],
+    tracks: [
+      {
+        kind: 'video',
+        muted: false,
+        items: [
+          {
+            type: 'media',
+            assetId: 'main-asset',
+            startFrame: 0,
+            endFrame: 300,
+            inFrame: 120,
+            speed: 2,
+            transform: { scale: 1, x: 0, y: 0 },
+            audio: { volume: 1, fadeInFrames: 0, fadeOutFrames: 30 },
+          },
+        ],
+      },
+    ],
+  };
+  const xml = buildPremiereXml(fast);
+
+  it('duration, in, out của clip theo khung đã chia tốc độ; file giữ độ dài nguồn', () => {
+    expect(
+      count(
+        xml,
+        '<duration>600</duration><rate><timebase>30</timebase><ntsc>FALSE</ntsc></rate><start>0</start><end>300</end><in>60</in><out>360</out>',
+      ),
+    ).toBe(2);
+    expect(xml).toContain('<duration>1200</duration><media>');
+  });
+
+  it('Time Remap: speed theo phần trăm, graphdict từ (0, 0) tới (600, 1200) cho cả hình và tiếng', () => {
+    expect(count(xml, '<effectid>timeremap</effectid>')).toBe(2);
+    expect(xml).toContain(
+      '<mediatype>video</mediatype><parameter authoringApp="PremierePro"><parameterid>variablespeed</parameterid>',
+    );
+    expect(xml).toContain(
+      '<mediatype>audio</mediatype><parameter authoringApp="PremierePro"><parameterid>variablespeed</parameterid>',
+    );
+    expect(xml).toContain(
+      '<parameterid>speed</parameterid><name>speed</name><valuemin>-100000</valuemin><valuemax>100000</valuemax><value>200</value>',
+    );
+    expect(xml).toContain(
+      '<keyframe><when>0</when><value>0</value><speedvirtualkf>TRUE</speedvirtualkf><speedkfin>TRUE</speedkfin></keyframe><keyframe><when>600</when><value>1200</value>',
+    );
+  });
+
+  it('keyframe fade vẫn theo khung nguồn: fade out 30 khung timeline = 60 khung nguồn ở cuối đoạn 120–720', () => {
+    expect(xml).toContain(
+      '<keyframe><when>660</when><value>1</value></keyframe><keyframe><when>720</when><value>0</value></keyframe>',
+    );
+  });
+
+  it('clip 1× không có Time Remap', () => {
+    expect(buildPremiereXml(sequence)).not.toContain('timeremap');
+  });
+});

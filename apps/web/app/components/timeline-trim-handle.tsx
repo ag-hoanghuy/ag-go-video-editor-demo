@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   getTimelineClipDuration,
+  getTimelineClipSpeed,
   getTimelineSecondsFromPixelDelta,
   snapTimelineTime,
   type TimelineClip,
@@ -68,10 +69,11 @@ export function TimelineTrimHandle({
       snapThresholdPixels / session.pixelsPerSecond,
     );
 
+    // Kéo 1 giây trên timeline của clip chạy 2× là 2 giây nguồn.
     onTrim(
       clip.id,
       edge,
-      session.initialSourceTime + edgeTime - session.initialEdgeTime,
+      session.initialSourceTime + (edgeTime - session.initialEdgeTime) * getTimelineClipSpeed(clip),
       mediaDuration,
     );
   };

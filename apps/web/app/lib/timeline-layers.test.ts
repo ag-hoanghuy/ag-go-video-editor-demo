@@ -70,8 +70,26 @@ describe('getOverlayVideoSpans', () => {
     );
 
     expect(spans).toEqual([
-      { id: 'a', mediaId: 'm-a', start: 2, end: 7, sourceStart: 1, muted: false, volume: 1 },
-      { id: 'b', mediaId: 'm-b', start: 8, end: 12, sourceStart: 1, muted: false, volume: 1 },
+      {
+        id: 'a',
+        mediaId: 'm-a',
+        start: 2,
+        end: 7,
+        sourceStart: 1,
+        speed: 1,
+        muted: false,
+        volume: 1,
+      },
+      {
+        id: 'b',
+        mediaId: 'm-b',
+        start: 8,
+        end: 12,
+        sourceStart: 1,
+        speed: 1,
+        muted: false,
+        volume: 1,
+      },
     ]);
   });
 });
@@ -91,7 +109,16 @@ describe('getAudioSpans', () => {
 
   it('nhạc đang phát (kèm âm lượng nhân fade) và nhạc sắp phát; track âm thanh không phải lớp hình', () => {
     expect(getAudioSpans(withMusic, 1)).toEqual([
-      { id: 'm1', mediaId: 'm-m1', start: 0, end: 20, sourceStart: 1, muted: false, volume: 0.4 },
+      {
+        id: 'm1',
+        mediaId: 'm-m1',
+        start: 0,
+        end: 20,
+        sourceStart: 1,
+        speed: 1,
+        muted: false,
+        volume: 0.4,
+      },
     ]);
     expect(getAudioSpans(withMusic, 19).map((span) => [span.id, span.volume])).toEqual([
       ['m1', 0.2],

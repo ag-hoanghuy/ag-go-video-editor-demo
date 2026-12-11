@@ -56,6 +56,7 @@ describe('toRenderPlan', () => {
         start: 0,
         duration: 3,
         sourceStart: 1.5,
+        speed: 1,
         transform: { scale: 1, x: 0, y: 0 },
         audio: { volume: 1, fadeIn: 0, fadeOut: 0 },
       },
@@ -66,6 +67,7 @@ describe('toRenderPlan', () => {
         start: 3,
         duration: 2,
         sourceStart: 0,
+        speed: 1,
         transform: { scale: 1, x: 0, y: 0 },
         audio: { volume: 1, fadeIn: 0, fadeOut: 0 },
       },
@@ -184,9 +186,67 @@ describe('toRenderPlan', () => {
         start: 2,
         duration: 10,
         sourceStart: 5,
+        speed: 1,
         audio: { volume: 0.8, fadeIn: 1.5, fadeOut: 0 },
       },
     ]);
+  });
+
+  it('tốc độ: độ dài trên timeline = đoạn nguồn chia tốc độ; ảnh không đổi tốc độ', () => {
+    const plan = toRenderPlan(
+      {
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              {
+                id: 'a',
+                kind: 'video',
+                assetId: 'video',
+                start: 0,
+                trimStart: 2,
+                trimEnd: 8,
+                speed: 2,
+              },
+              { id: 'b', kind: 'image', assetId: 'image', start: 3, trimStart: 0, trimEnd: 2 },
+            ],
+          },
+          {
+            id: 'music',
+            kind: 'audio',
+            muted: false,
+            clips: [
+              {
+                id: 'm',
+                kind: 'audio',
+                assetId: 'music',
+                start: 0,
+                trimStart: 0,
+                trimEnd: 4,
+                speed: 0.5,
+                fadeOut: 9,
+              },
+            ],
+          },
+        ],
+      },
+      assets,
+      1080,
+    );
+
+    expect(plan.tracks[0]?.layers).toMatchObject([
+      { kind: 'video', start: 0, duration: 3, sourceStart: 2, speed: 2 },
+      { kind: 'image', start: 3, duration: 2, speed: 1 },
+    ]);
+    // 4 giây nguồn chạy 0,5× dài 8 giây; fade out kẹp còn nửa độ dài trên timeline.
+    expect(plan.tracks[1]?.layers[0]).toMatchObject({
+      type: 'audio',
+      duration: 8,
+      speed: 0.5,
+      audio: { fadeOut: 4 },
+    });
+    expect(plan.durationSeconds).toBe(8);
   });
 
   it('720p thu cạnh ngắn về 720 (số chẵn), không phóng to khung nhỏ', () => {

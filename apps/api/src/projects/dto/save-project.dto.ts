@@ -34,6 +34,8 @@ const projectClipKinds: ProjectClipKind[] = ['video', 'image', 'text', 'audio'];
 const projectTrackKinds: ProjectTrackKind[] = ['audio'];
 // Fade dài nhất cho phép, khớp giới hạn trên bảng thuộc tính.
 const maximumFadeSeconds = 10;
+const minimumClipSpeed = 0.1;
+const maximumClipSpeed = 10;
 const finiteNumber = { allowInfinity: false, allowNaN: false };
 
 export class ProjectClipTransformDto implements ProjectClipTransform {
@@ -133,6 +135,12 @@ export class ProjectTimelineClipDto implements ProjectTimelineClip {
   @IsNumber({ allowInfinity: false, allowNaN: false }, { message: 'trimEnd phải là số.' })
   @Max(maximumTimelineSeconds, { message: 'trimEnd vượt quá thời lượng cho phép.' })
   trimEnd!: number;
+
+  @IsOptional()
+  @IsNumber(finiteNumber, { message: 'speed phải là số.' })
+  @Min(minimumClipSpeed, { message: 'Tốc độ tối thiểu là 0,1×.' })
+  @Max(maximumClipSpeed, { message: 'Tốc độ tối đa là 10×.' })
+  speed?: number;
 
   @IsOptional()
   @ValidateNested()

@@ -95,8 +95,8 @@ function emptyMaterials(): Record<string, unknown[]> {
   return Object.fromEntries(keys.map((key) => [key, []]));
 }
 
-function speedMaterial(id: string) {
-  return { id, type: 'speed', speed: 1, mode: 0, curve_speed: null };
+function speedMaterial(id: string, speed: number) {
+  return { id, type: 'speed', speed, mode: 0, curve_speed: null };
 }
 
 // Cấu trúc theo dự án CapCut 9.9.0.4252 tự lưu khi chọn Canvas > Color; màu ghi dạng #rrggbbaa.
@@ -232,7 +232,7 @@ function segmentCommon(
   durationUs: number,
   source: { start: number; duration: number } | null,
   volume: number,
-  speedId: string,
+  speed: { id: string; speed: number },
   layout: ClipLayout,
   renderIndex: number,
 ) {
@@ -242,9 +242,9 @@ function segmentCommon(
     material_id: materialId,
     target_timerange: { start: startUs, duration: durationUs },
     source_timerange: source,
-    speed: 1,
+    speed: speed.speed,
     volume,
-    extra_material_refs: [speedId],
+    extra_material_refs: [speed.id],
     common_keyframes: [],
     keyframe_refs: [],
     clip: {
@@ -317,18 +317,19 @@ export function buildDraftContent(
       const renderIndex = track.kind === 'media' ? mediaTrackIndex++ : 0;
       for (const clip of track.clips) {
         const asset = assetById.get(clip.assetId) as TimelineAsset;
-        const speedId = ctx.newId();
-        materials.speeds.push(speedMaterial(speedId));
+        const speed = speedMaterial(ctx.newId(), clip.speed ?? 1);
+        materials.speeds.push(speed);
         const durationUs = msToUs(clip.durationMs);
         const sourceStart = asset.type === 'image' ? 0 : msToUs(clip.sourceStartMs ?? 0);
+        // CapCut lưu đoạn nguồn = độ dài trên timeline × tốc độ (2× dài 20 s đọc 40 s nguồn).
         const segment = segmentCommon(
           ctx.newId(),
           materialIdByAsset.get(asset.id) as string,
           msToUs(clip.startMs),
           durationUs,
-          { start: sourceStart, duration: durationUs },
+          { start: sourceStart, duration: msToUs(clip.durationMs * speed.speed) },
           clip.volume ?? 0,
-          speedId,
+          speed,
           clip.layout ?? {},
           renderIndex,
         );
@@ -377,8 +378,8 @@ export function buildDraftContent(
     } else {
       const renderIndex = TEXT_RENDER_INDEX_BASE + textTrackIndex++;
       for (const clip of track.clips as TextClip[]) {
-        const speedId = ctx.newId();
-        materials.speeds.push(speedMaterial(speedId));
+        const speed = speedMaterial(ctx.newId(), 1);
+        materials.speeds.push(speed);
         const textId = ctx.newId();
         materials.texts.push(textMaterial(clip, textId));
         segments.push(
@@ -389,7 +390,7 @@ export function buildDraftContent(
             msToUs(clip.durationMs),
             null,
             1,
-            speedId,
+            speed,
             clip.layout ?? {},
             renderIndex,
           ),

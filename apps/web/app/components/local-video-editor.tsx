@@ -91,10 +91,12 @@ import {
   finishTimelineTrim,
   getAllTimelineClips,
   getMainTrackPlaybackSegments,
+  getTimelineClipEnd,
   getTimelineCutTarget,
   getTimelineTracksDuration,
   moveTimelineClip,
   removeTimelineClipSide,
+  setTimelineClipSpeed,
   splitTimelineTrackClip,
   toggleTimelineTrackMute,
   trimTimelineTrackClip,
@@ -450,13 +452,19 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
       };
     }
     case 'update-timeline-clip': {
+      const { speed, ...changes } = action.changes;
+      const history = state.timelineHistory;
+      // Kéo thanh tốc độ luôn tính từ lúc bắt đầu kéo, để clip phía sau không bị đẩy dồn qua từng bước.
+      const speedBase =
+        action.transient && history.trimTransactionStart
+          ? history.trimTransactionStart.tracks
+          : history.present.tracks;
       const snapshot = {
-        ...state.timelineHistory.present,
-        tracks: updateTimelineClip(
-          state.timelineHistory.present.tracks,
-          action.clipId,
-          action.changes,
-        ),
+        ...history.present,
+        tracks:
+          speed === undefined
+            ? updateTimelineClip(history.present.tracks, action.clipId, changes)
+            : setTimelineClipSpeed(speedBase, action.clipId, speed),
       };
 
       // Đang kéo (khung chọn hoặc thanh trượt) thì cập nhật trong giao dịch, thả ra mới ghi lịch sử.
@@ -1438,8 +1446,7 @@ export function LocalVideoEditor() {
     selectedTimelineClip &&
     selectedTimelineClip.kind !== 'audio' &&
     selectedTimelineClip.start <= safeTimelineTime + timelineComparisonEpsilon &&
-    safeTimelineTime <
-      selectedTimelineClip.start + selectedTimelineClip.trimEnd - selectedTimelineClip.trimStart
+    safeTimelineTime < getTimelineClipEnd(selectedTimelineClip)
       ? {
           clip: selectedTimelineClip,
           media:

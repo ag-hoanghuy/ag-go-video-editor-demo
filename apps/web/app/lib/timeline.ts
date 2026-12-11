@@ -26,6 +26,8 @@ export interface TimelineSourceRange {
   mediaId: string | null;
   trimStart: number;
   trimEnd: number;
+  // Hệ số tốc độ (2 = nhanh gấp đôi, clip ngắn còn nửa); thiếu là 1. trimStart/trimEnd vẫn tính theo nguồn.
+  speed?: number;
 }
 
 export interface TimelineClip extends TimelineSourceRange {
@@ -61,6 +63,8 @@ export interface TimelineZoomRange {
 }
 
 export const minimumTimelineClipDuration = 0.1;
+export const minimumClipSpeed = 0.1;
+export const maximumClipSpeed = 10;
 export const maximumTimelinePixelsPerSecond = 240;
 // Khoảng trống cuối nội dung để còn chỗ thả clip mới khi timeline vừa khung.
 export const timelineEndPaddingPixels = 120;
@@ -84,8 +88,25 @@ export function clampTimelineTime(time: number, timelineDuration: number): numbe
   return clamp(time, 0, timelineDuration);
 }
 
-export function getTimelineClipDuration(clip: TimelineSourceRange): number {
-  return Math.max(0, clip.trimEnd - clip.trimStart);
+export function getTimelineClipSpeed(clip: Pick<TimelineSourceRange, 'speed'>): number {
+  const speed = clip.speed ?? 1;
+  return Number.isFinite(speed) ? clamp(speed, minimumClipSpeed, maximumClipSpeed) : 1;
+}
+
+type TimelineSourceSpan = Pick<TimelineSourceRange, 'trimStart' | 'trimEnd' | 'speed'>;
+
+// Độ dài trên timeline: đoạn nguồn chia cho tốc độ.
+export function getTimelineClipDuration(clip: TimelineSourceSpan): number {
+  return Math.max(0, clip.trimEnd - clip.trimStart) / getTimelineClipSpeed(clip);
+}
+
+// Đổi khoảng cách tính từ đầu clip trên timeline sang thời điểm của nguồn và ngược lại.
+export function getClipSourceTimeAtOffset(clip: TimelineSourceSpan, offset: number): number {
+  return clip.trimStart + offset * getTimelineClipSpeed(clip);
+}
+
+export function getClipOffsetAtSourceTime(clip: TimelineSourceSpan, sourceTime: number): number {
+  return (sourceTime - clip.trimStart) / getTimelineClipSpeed(clip);
 }
 
 export function getTimelineDuration(clips: readonly TimelineSourceRange[]): number {
@@ -168,10 +189,13 @@ export function trimTimelineClip<T extends TimelineSourceRange>(
     return clip;
   }
 
+  // Độ dài tối thiểu tính trên timeline nên đổi sang nguồn theo tốc độ.
+  const minimumSourceDuration = minimumTimelineClipDuration * getTimelineClipSpeed(clip);
+
   if (edge === 'start') {
     const maximumTrimStart = Math.min(
-      clip.trimEnd - minimumTimelineClipDuration,
-      mediaDuration - minimumTimelineClipDuration,
+      clip.trimEnd - minimumSourceDuration,
+      mediaDuration - minimumSourceDuration,
     );
 
     if (maximumTrimStart < 0) {
@@ -182,7 +206,7 @@ export function trimTimelineClip<T extends TimelineSourceRange>(
     return trimStart === clip.trimStart ? clip : { ...clip, trimStart };
   }
 
-  const minimumTrimEnd = clip.trimStart + minimumTimelineClipDuration;
+  const minimumTrimEnd = clip.trimStart + minimumSourceDuration;
 
   if (minimumTrimEnd > mediaDuration) {
     return clip;
@@ -197,8 +221,8 @@ export function canSplitTimelineClip(clip: TimelineSourceRange, sourceTime: numb
     return false;
   }
 
-  const leftDuration = sourceTime - clip.trimStart;
-  const rightDuration = clip.trimEnd - sourceTime;
+  const leftDuration = getClipOffsetAtSourceTime(clip, sourceTime);
+  const rightDuration = getTimelineClipDuration(clip) - leftDuration;
 
   return (
     leftDuration + timelineComparisonEpsilon >= minimumTimelineClipDuration &&
@@ -247,7 +271,11 @@ export function getTimelinePositionAtTime<T extends TimelineSourceRange>(
     const sourceRange = Math.max(0, sourceLimit - clip.trimStart);
     const epsilon = Math.min(sourceTimeEpsilon, sourceRange / 2);
     const maximumSourceTime = Math.max(clip.trimStart, sourceLimit - epsilon);
-    const sourceTime = clamp(clip.trimStart + localOffset, clip.trimStart, maximumSourceTime);
+    const sourceTime = clamp(
+      getClipSourceTimeAtOffset(clip, localOffset),
+      clip.trimStart,
+      maximumSourceTime,
+    );
     const position = {
       clip,
       clipIndex,

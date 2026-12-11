@@ -30,3 +30,20 @@ describe('âm lượng và fade của clip', () => {
     ).toEqual({ volume: 1, fadeIn: 3, fadeOut: 0 });
   });
 });
+
+describe('fade của clip đổi tốc độ', () => {
+  // Cùng 20 giây nguồn chạy 2× còn 10 giây trên timeline; fade tính theo giây trên timeline.
+  const fast = { ...clip, speed: 2 };
+
+  it('fade tối đa là nửa độ dài trên timeline', () => {
+    expect(getMaximumClipFade(fast)).toBe(5);
+    expect(getMaximumClipFade({ trimStart: 0, trimEnd: 4, speed: 0.5 })).toBe(4);
+  });
+
+  it('mức tiếng tính theo vị trí trên timeline: 2 giây nguồn = 1 giây timeline', () => {
+    // Nguồn 12 = giây 1 trên timeline, nửa fade in 2 giây.
+    expect(getClipAudioGain(fast, 12)).toBeCloseTo(0.4);
+    // Nguồn 26 = còn 2 giây timeline tới cuối, nửa fade out 4 giây.
+    expect(getClipAudioGain(fast, 26)).toBeCloseTo(0.4);
+  });
+});

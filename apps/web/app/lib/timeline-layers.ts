@@ -1,6 +1,8 @@
 import type { ProjectCanvas } from '@ag-go-video-editor/shared';
 import {
+  getClipSourceTimeAtOffset,
   getTimelineClipDuration,
+  getTimelineClipSpeed,
   identityClipTransform,
   timelineComparisonEpsilon,
   type TimelineClip,
@@ -21,6 +23,7 @@ export interface TimelineMediaSpan {
   start: number;
   end: number;
   sourceStart: number;
+  speed: number;
   muted: boolean;
   // Mức tiếng 0..1 tại thời điểm đang xem (âm lượng nhân fade).
   volume: number;
@@ -49,7 +52,10 @@ function isClipActiveAt(clip: TimelineClip, time: number): boolean {
 
 function toSpan(clip: TimelineClip, muted: boolean, time: number): TimelineMediaSpan {
   const end = clip.start + getTimelineClipDuration(clip);
-  const sourceTime = clip.trimStart + Math.min(Math.max(0, time - clip.start), end - clip.start);
+  const sourceTime = getClipSourceTimeAtOffset(
+    clip,
+    Math.min(Math.max(0, time - clip.start), end - clip.start),
+  );
 
   return {
     id: clip.id,
@@ -57,6 +63,7 @@ function toSpan(clip: TimelineClip, muted: boolean, time: number): TimelineMedia
     start: clip.start,
     end,
     sourceStart: clip.trimStart,
+    speed: getTimelineClipSpeed(clip),
     muted,
     volume: getClipAudioGain(clip, sourceTime),
   };

@@ -10,6 +10,7 @@ class FakeVideo implements SyncedMediaElement {
   paused = true;
   muted = false;
   volume = 1;
+  playbackRate = 1;
 
   play = async () => {
     this.paused = false;
@@ -26,6 +27,7 @@ const span: TimelineSyncSpan = {
   start: 5,
   end: 9,
   sourceStart: 8,
+  speed: 1,
   muted: false,
   volume: 1,
 };
@@ -90,6 +92,24 @@ describe('TimelineMediaSync', () => {
     update(6, true, 0, [{ ...span, muted: true }]);
 
     expect(video.muted).toBe(true);
+  });
+
+  it('clip chạy 2×: đặt playbackRate, vị trí nguồn tiến gấp đôi timeline, lệch tính theo timeline', () => {
+    const { video, update } = setup();
+    const fast = { ...span, speed: 2 };
+
+    update(5.5, true, 0, [fast]);
+    expect(video).toMatchObject({ playbackRate: 2, currentTime: 9, paused: false });
+
+    // Lệch 0,2 giây nguồn = 0,1 giây timeline: chưa tua.
+    video.currentTime = 10.2;
+    update(6, true, 16, [fast]);
+    expect(video.currentTime).toBeCloseTo(10.2);
+
+    // Lệch 0,4 giây nguồn = 0,2 giây timeline: tua về đúng chỗ.
+    video.currentTime = 10.4;
+    update(6, true, 32, [fast]);
+    expect(video.currentTime).toBeCloseTo(10);
   });
 
   it('áp mức tiếng (âm lượng nhân fade) mỗi lần đồng bộ, kẹp trong 0..1', () => {

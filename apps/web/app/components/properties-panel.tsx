@@ -4,13 +4,19 @@ import type { ProjectCanvas } from '@ag-go-video-editor/shared';
 import { useRef } from 'react';
 import type { LocalMediaItem } from '../lib/local-media';
 import {
+  formatTimelineTime,
+  getTimelineClipDuration,
+  getTimelineClipSpeed,
   identityClipTransform,
+  maximumClipSpeed,
+  minimumClipSpeed,
   type TimelineClip,
   type TimelineClipTransform,
   type TimelineTextStyle,
 } from '../lib/timeline';
 import { getClipAudioSettings, getMaximumClipFade } from '../lib/timeline-audio';
 import { fromCanvasPixels, getClipTransform, toCanvasPixels } from '../lib/timeline-layers';
+import { canChangeTimelineClipSpeed } from '../lib/timeline-tracks';
 
 export interface ClipChanges {
   transform?: TimelineClipTransform;
@@ -18,6 +24,7 @@ export interface ClipChanges {
   volume?: number;
   fadeIn?: number;
   fadeOut?: number;
+  speed?: number;
 }
 
 interface PropertiesPanelProps {
@@ -39,6 +46,17 @@ const clipKindLabels: Record<TimelineClip['kind'], string> = {
 
 const fadeStepSeconds = 0.1;
 const maximumRotation = 360;
+// Thanh tốc độ chia theo log10 để 1× nằm giữa, nửa chậm (0,1–1×) dễ chỉnh như nửa nhanh (1–10×).
+const speedSliderMarks = { [-1]: '0,1×', 0: '1×', 1: '10×' };
+
+function formatSpeed(speed: number): string {
+  return speed.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+}
+
+function speedFromSlider(value: number): number {
+  const speed = Math.round(10 ** value * 10) / 10;
+  return Math.min(maximumClipSpeed, Math.max(minimumClipSpeed, speed));
+}
 
 function isIdentityTransform(transform: TimelineClipTransform): boolean {
   return (
@@ -86,6 +104,8 @@ export function PropertiesPanel({
     }
   };
   const maximumFade = getMaximumClipFade(clip);
+  const speed = getTimelineClipSpeed(clip);
+  const sourceDuration = Math.max(0, clip.trimEnd - clip.trimStart);
   const setFade = (edge: 'fadeIn' | 'fadeOut', value: number | null) => {
     if (value !== null) {
       onClipChange({ [edge]: Math.min(maximumFade, Math.max(0, value)) }, false);
@@ -332,6 +352,59 @@ export function PropertiesPanel({
             Fade tối đa {maximumFade.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giây (10
             giây hoặc nửa độ dài clip).
           </span>
+        </section>
+      ) : null}
+
+      {canChangeTimelineClipSpeed(clip) ? (
+        <section className="properties-section" aria-label="Tốc độ">
+          <span className="panel-kicker">Tốc độ</span>
+          <div className="properties-field">
+            <span>Tốc độ ({formatSpeed(speed)}×)</span>
+            <div className="properties-inline">
+              <div className="properties-inline-slider" onPointerDown={startSliderDrag}>
+                <Slider
+                  min={-1}
+                  max={1}
+                  step={0.01}
+                  marks={speedSliderMarks}
+                  value={Math.log10(speed)}
+                  tooltip={{ formatter: (value) => `${formatSpeed(speedFromSlider(value ?? 0))}×` }}
+                  aria-label="Tốc độ"
+                  onChange={(value) =>
+                    onClipChange({ speed: speedFromSlider(value) }, isDraggingSliderRef.current)
+                  }
+                />
+              </div>
+              <InputNumber
+                className="properties-number properties-number-compact"
+                min={minimumClipSpeed}
+                max={maximumClipSpeed}
+                step={0.1}
+                suffix="×"
+                value={speed}
+                aria-label="Hệ số tốc độ"
+                onChange={(value) => {
+                  if (value !== null) {
+                    onClipChange({ speed: value }, false);
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <span className="properties-hint">
+            {speed === 1
+              ? `Thời lượng ${formatTimelineTime(sourceDuration)}`
+              : `Thời lượng ${formatTimelineTime(sourceDuration)} → ${formatTimelineTime(getTimelineClipDuration(clip))}`}
+          </span>
+          <Button
+            className="properties-speed-reset"
+            block
+            icon={<RotateCcw size={14} />}
+            disabled={speed === 1}
+            onClick={() => onClipChange({ speed: 1 }, false)}
+          >
+            Về 1×
+          </Button>
         </section>
       ) : null}
     </aside>

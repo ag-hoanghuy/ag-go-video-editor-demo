@@ -184,6 +184,28 @@ describe('ProjectsService', () => {
     await expect(save({ tracks: [...timeline().tracks].reverse() })).rejects.toThrow('track chính');
   });
 
+  it('lưu tốc độ của clip video; độ dài tối thiểu tính sau khi chia tốc độ; ảnh không có tốc độ', async () => {
+    const { service } = setup();
+    const project = await service.createProject();
+    const save = (value: ProjectTimeline) =>
+      service.saveProject(project.id, { version: 1, name: 'A', timeline: value });
+
+    await expect(save(timeline({ speed: 2.5 }))).resolves.toMatchObject({
+      timeline: { tracks: [{ clips: [{ speed: 2.5 }] }, {}] },
+    });
+
+    const other = await service.createProject();
+    const saveOther = (value: ProjectTimeline) =>
+      service.saveProject(other.id, { version: 1, name: 'B', timeline: value });
+
+    // 0,5 giây nguồn chạy 10× chỉ còn 0,05 giây trên timeline.
+    await expect(saveOther(timeline({ trimEnd: 2.5, speed: 10 }))).rejects.toThrow('0,1 giây');
+
+    const imageWithSpeed = timeline();
+    imageWithSpeed.tracks[1]!.clips[0] = { ...imageWithSpeed.tracks[1]!.clips[0]!, speed: 2 };
+    await expect(saveOther(imageWithSpeed)).rejects.toThrow('Chỉ clip video và âm thanh');
+  });
+
   it('lưu clip chữ trên track phủ cùng vị trí, kích thước và tỉ lệ khung', async () => {
     const { service } = setup();
     const project = await service.createProject();

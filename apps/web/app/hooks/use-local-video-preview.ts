@@ -13,6 +13,7 @@ import {
 import {
   clampTimelineTime,
   getTimelineClipDuration,
+  getTimelineClipSpeed,
   getTimelineClipStart,
   getTimelineDuration,
 } from '../lib/timeline';
@@ -220,8 +221,14 @@ function getClockTimelineTime(clock: PlaybackClock): number {
   return clock.startTimelineTime + (performance.now() - clock.startedAt) / 1000;
 }
 
-// Tiếng của clip track chính: tắt theo track, âm lượng nhân fade theo vị trí đang phát trong nguồn.
-function applySegmentAudio(video: HTMLVideoElement, segment: TimelinePlaybackSegment): void {
+// Clip track chính: tốc độ phát (trình duyệt giữ cao độ giọng), tắt tiếng theo track, âm lượng nhân fade.
+function applySegmentPlayback(video: HTMLVideoElement, segment: TimelinePlaybackSegment): void {
+  const speed = getTimelineClipSpeed(segment);
+
+  if (video.playbackRate !== speed) {
+    video.playbackRate = speed;
+  }
+
   video.muted = segment.muted;
   video.volume = getClipAudioGain(segment, video.currentTime);
 }
@@ -818,7 +825,7 @@ export function useLocalVideoPreview(
           preloadedClipRef.current = null;
           playbackContextRef.current = nextContext;
           showPlayer(prepared.playerIndex);
-          applySegmentAudio(prepared.video, nextPosition.clip);
+          applySegmentPlayback(prepared.video, nextPosition.clip);
           await prepared.video.play();
 
           if (
@@ -890,7 +897,7 @@ export function useLocalVideoPreview(
       }
 
       // Bật/tắt tiếng track, âm lượng và fade trong lúc phát áp dụng ngay, không cần dừng.
-      applySegmentAudio(video, clip);
+      applySegmentPlayback(video, clip);
 
       // Proxy có thể ngắn hơn file gốc vài mili giây; phát hết proxy cũng coi như tới cuối clip.
       if (hasReachedTimelineClipEnd(clip, video.currentTime) || video.ended) {
@@ -1090,7 +1097,7 @@ export function useLocalVideoPreview(
 
       playbackContextRef.current = context;
       showPlayer(prepared.playerIndex);
-      applySegmentAudio(prepared.video, position.clip);
+      applySegmentPlayback(prepared.video, position.clip);
       await prepared.video.play();
 
       if (
@@ -1201,9 +1208,10 @@ export function useLocalVideoPreview(
           return;
         }
 
-        // Lúc phát timeline có thể đã tắt tiếng hoặc giảm âm lượng; xem trong thư viện luôn đủ tiếng.
+        // Lúc phát timeline có thể đã tắt tiếng, giảm âm lượng hoặc đổi tốc độ; xem trong thư viện luôn như gốc.
         prepared.video.muted = false;
         prepared.video.volume = 1;
+        prepared.video.playbackRate = 1;
         showPlayer(prepared.playerIndex);
       } catch {
         if (!controller.signal.aborted && generationRef.current === generation) {

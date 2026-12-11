@@ -8,6 +8,7 @@ import type { FilmstripFrameManager } from '../lib/filmstrip-frame-manager';
 import { formatMediaDuration, type LocalMediaItem } from '../lib/local-media';
 import {
   getTimelineClipDuration,
+  getTimelineClipSpeed,
   getTimelineClipWidth,
   type TimelineClip,
   type TimelineTrimEdge,
@@ -56,6 +57,7 @@ export function TimelineTrackClip({
   });
   const clipWidth = getTimelineClipWidth(clip, pixelsPerSecond);
   const durationLabel = formatMediaDuration(getTimelineClipDuration(clip));
+  const speed = getTimelineClipSpeed(clip);
   const name = media?.name ?? clip.text?.content ?? '';
   // Clip giữ nguyên chỗ (mờ đi) khi kéo; vị trí thả mới được vẽ bằng khung xem trước trên track đích.
   const style: CSSProperties = { left: clip.start * pixelsPerSecond, width: clipWidth };
@@ -95,6 +97,11 @@ export function TimelineTrackClip({
           {clip.kind === 'audio' ? <Music size={12} aria-hidden="true" /> : null}
           <strong>{name}</strong>
           <span>{durationLabel}</span>
+          {speed !== 1 ? (
+            <span className="timeline-clip-speed">
+              {speed.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}×
+            </span>
+          ) : null}
         </div>
       </div>
       <TimelineTrimHandle edge="start" {...trimHandleProps} />

@@ -100,6 +100,18 @@ describe('fromProjectTimeline', () => {
     expect(white.background).toBe('#FFFFFF');
     expect(fromProjectTimeline(white).background).toBe('#FFFFFF');
   });
+
+  it('tốc độ: 1× không lưu trường speed, tốc độ khác lưu và mở lại đúng', () => {
+    const fast = [{ ...tracks[0]!, clips: [{ ...tracks[0]!.clips[0]!, speed: 2.5 }] }];
+    const normal = [{ ...tracks[0]!, clips: [{ ...tracks[0]!.clips[0]!, speed: 1 }] }];
+    const saved = toProjectTimeline(fast, [media('local-1', 'asset-1')], canvas)!;
+
+    expect(saved.tracks[0]?.clips[0]?.speed).toBe(2.5);
+    expect(fromProjectTimeline(saved).tracks[0]?.clips[0]?.speed).toBe(2.5);
+    expect(
+      toProjectTimeline(normal, [media('local-1', 'asset-1')], canvas)!.tracks[0]?.clips[0],
+    ).not.toHaveProperty('speed');
+  });
 });
 
 describe('chữ và vị trí', () => {
