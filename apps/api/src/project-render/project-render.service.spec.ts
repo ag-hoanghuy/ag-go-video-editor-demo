@@ -201,7 +201,7 @@ describe('ProjectRenderService', () => {
     await service.discardRender(second.id);
     await until(() => renders.length === 3);
     expect(service.getRender(third.id)).toMatchObject({ width: 1280, height: 720 });
-    expect(renders[2]!.arguments_.join(' ')).toContain('color=c=black:s=1280x720');
+    expect(renders[2]!.arguments_.join(' ')).toContain('color=c=0x000000:s=1280x720');
   });
 
   it('hủy lượt đang chờ thì các lượt sau lên hàng', async () => {

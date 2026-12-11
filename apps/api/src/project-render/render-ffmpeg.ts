@@ -46,6 +46,30 @@ function audioFilter(
   return `[${input}:a]${chain.join(',')}[audio${label}]`;
 }
 
+/*
+ * Lật, độ trong suốt rồi xoay quanh tâm (dương là chiều kim đồng hồ như web). Xoay cần kênh alpha để góc
+ * trống trong suốt; khung sau xoay to ra (rotw/roth) nhưng overlay vẫn neo theo tâm nên vị trí không lệch.
+ */
+function appearanceFilters(layer: RenderMediaLayer): string[] {
+  const { rotation = 0, flipX, flipY, opacity = 1 } = layer.transform;
+  const filters = [...(flipX ? ['hflip'] : []), ...(flipY ? ['vflip'] : [])];
+
+  if (opacity < 1 || rotation % 360 !== 0) {
+    filters.push('format=rgba');
+  }
+
+  if (opacity < 1) {
+    filters.push(`colorchannelmixer=aa=${formatNumber(Math.max(0, opacity))}`);
+  }
+
+  if (rotation % 360 !== 0) {
+    const radians = formatNumber((rotation * Math.PI) / 180);
+    filters.push(`rotate=${radians}:ow=rotw(${radians}):oh=roth(${radians}):c=none`);
+  }
+
+  return filters;
+}
+
 function mediaInput(layer: RenderMediaLayer, file: string, fps: number): string[] {
   const duration = formatNumber(layer.duration);
 
@@ -75,7 +99,7 @@ export function buildRenderArguments(
   const total = formatNumber(plan.durationSeconds);
   const inputs: string[] = [];
   const filters = [
-    `color=c=black:s=${width}x${height}:r=${plan.fps}:d=${total}[base]`,
+    `color=c=0x${plan.background.slice(1)}:s=${width}x${height}:r=${plan.fps}:d=${total}[base]`,
     `anullsrc=r=${audioSampleRate}:cl=stereo,atrim=duration=${total}[silence]`,
   ];
   const audioLabels = ['[silence]'];
@@ -120,9 +144,16 @@ export function buildRenderArguments(
       const centerX = formatNumber(width / 2 + (layer.transform.x * width) / 2);
       const centerY = formatNumber(height / 2 - (layer.transform.y * height) / 2);
 
+      const layerFilters = [
+        `scale=w=${boxWidth}:h=${boxHeight}:force_original_aspect_ratio=decrease`,
+        'setsar=1',
+        ...appearanceFilters(layer),
+        `setpts=PTS-STARTPTS+${start}/TB`,
+      ];
+
       inputs.push(...mediaInput(layer, file, plan.fps));
       filters.push(
-        `[${input}:v]scale=w=${boxWidth}:h=${boxHeight}:force_original_aspect_ratio=decrease,setsar=1,setpts=PTS-STARTPTS+${start}/TB[layer${label}]`,
+        `[${input}:v]${layerFilters.join(',')}[layer${label}]`,
         `${video}[layer${label}]overlay=x=${centerX}-w/2:y=${centerY}-h/2:eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[video${label}]`,
       );
       video = `[video${label}]`;

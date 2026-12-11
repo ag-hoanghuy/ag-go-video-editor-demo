@@ -33,6 +33,9 @@ export function validateTimeline(timeline: Timeline): void {
   ) {
     fail('canvas.width và canvas.height phải là số nguyên dương');
   }
+  if (timeline.background !== undefined && !HEX_COLOR.test(timeline.background)) {
+    fail('background phải có dạng #RRGGBB');
+  }
   if (!isPositiveInt(timeline.fps)) fail('fps phải là số nguyên dương');
   if (!Array.isArray(timeline.assets)) fail('assets phải là mảng');
   if (!Array.isArray(timeline.tracks) || timeline.tracks.length === 0)
@@ -102,6 +105,10 @@ export function validateTimeline(timeline: Timeline): void {
       if (!asset) fail(`${clipLabel}: assetId "${mediaClip.assetId}" không có trong assets`);
       if ((asset.type === 'audio') !== (track.kind === 'audio')) {
         fail(`${clipLabel}: track audio chỉ chứa asset audio và ngược lại`);
+      }
+      const layout = (clip as { layout?: { alpha?: unknown } }).layout;
+      if (layout?.alpha !== undefined && (!isNonNegative(layout.alpha) || layout.alpha > 1)) {
+        fail(`${clipLabel}: alpha phải trong khoảng 0..1`);
       }
       if (asset.type === 'image' && mediaClip.sourceStartMs !== undefined) {
         fail(`${clipLabel}: ảnh không có sourceStartMs`);

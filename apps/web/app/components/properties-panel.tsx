@@ -1,5 +1,5 @@
 import { Button, Checkbox, ColorPicker, Input, InputNumber, Slider } from 'antd';
-import { Plus, RotateCcw } from 'lucide-react';
+import { FlipHorizontal2, FlipVertical2, Plus, RotateCcw } from 'lucide-react';
 import type { ProjectCanvas } from '@ag-go-video-editor/shared';
 import { useRef } from 'react';
 import type { LocalMediaItem } from '../lib/local-media';
@@ -38,6 +38,19 @@ const clipKindLabels: Record<TimelineClip['kind'], string> = {
 };
 
 const fadeStepSeconds = 0.1;
+const maximumRotation = 360;
+
+function isIdentityTransform(transform: TimelineClipTransform): boolean {
+  return (
+    transform.scale === 1 &&
+    transform.x === 0 &&
+    transform.y === 0 &&
+    !transform.rotation &&
+    !transform.flipX &&
+    !transform.flipY &&
+    (transform.opacity ?? 1) === 1
+  );
+}
 
 export function PropertiesPanel({
   canvas,
@@ -64,6 +77,14 @@ export function PropertiesPanel({
     }
   };
   const audio = getClipAudioSettings(clip);
+  const isMedia = clip.kind === 'video' || clip.kind === 'image';
+  const setTransform = (changes: Partial<TimelineClipTransform>, transient = false) =>
+    onClipChange({ transform: { ...transform, ...changes } }, transient);
+  const setRotation = (value: number | null) => {
+    if (value !== null) {
+      setTransform({ rotation: Math.min(maximumRotation, Math.max(-maximumRotation, value)) });
+    }
+  };
   const maximumFade = getMaximumClipFade(clip);
   const setFade = (edge: 'fadeIn' | 'fadeOut', value: number | null) => {
     if (value !== null) {
@@ -179,14 +200,83 @@ export function PropertiesPanel({
             </label>
           </div>
 
+          {isMedia ? (
+            <>
+              <div className="properties-field">
+                <span>Xoay</span>
+                <div className="properties-inline">
+                  <div className="properties-inline-slider" onPointerDown={startSliderDrag}>
+                    <Slider
+                      min={-180}
+                      max={180}
+                      step={1}
+                      value={Math.max(-180, Math.min(180, transform.rotation ?? 0))}
+                      tooltip={{ formatter: (value) => `${value}°` }}
+                      aria-label="Góc xoay"
+                      onChange={(value) =>
+                        setTransform({ rotation: value }, isDraggingSliderRef.current)
+                      }
+                    />
+                  </div>
+                  <InputNumber
+                    className="properties-number properties-number-compact"
+                    min={-maximumRotation}
+                    max={maximumRotation}
+                    step={1}
+                    suffix="°"
+                    value={transform.rotation ?? 0}
+                    onChange={setRotation}
+                  />
+                </div>
+              </div>
+              <div className="properties-field">
+                <span>Độ trong suốt ({Math.round((transform.opacity ?? 1) * 100)}%)</span>
+                <div onPointerDown={startSliderDrag}>
+                  <Slider
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Math.round((transform.opacity ?? 1) * 100)}
+                    tooltip={{ formatter: (value) => `${value}%` }}
+                    aria-label="Độ trong suốt"
+                    onChange={(value) =>
+                      setTransform({ opacity: value / 100 }, isDraggingSliderRef.current)
+                    }
+                  />
+                </div>
+              </div>
+              <div className="properties-field">
+                <span>Lật</span>
+                <div className="properties-row">
+                  <Button
+                    icon={<FlipHorizontal2 size={14} />}
+                    type={transform.flipX ? 'primary' : 'default'}
+                    aria-pressed={Boolean(transform.flipX)}
+                    onClick={() => setTransform({ flipX: !transform.flipX })}
+                  >
+                    Ngang
+                  </Button>
+                  <Button
+                    icon={<FlipVertical2 size={14} />}
+                    type={transform.flipY ? 'primary' : 'default'}
+                    aria-pressed={Boolean(transform.flipY)}
+                    onClick={() => setTransform({ flipY: !transform.flipY })}
+                  >
+                    Dọc
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : null}
+
           <Button
             className="properties-reset"
             block
             icon={<RotateCcw size={14} />}
-            disabled={transform.scale === 1 && transform.x === 0 && transform.y === 0}
+            disabled={isIdentityTransform(transform)}
             onClick={() => onClipChange({ transform: identityClipTransform }, false)}
           >
-            Đặt lại vị trí và kích thước
+            {isMedia ? 'Đặt lại hình' : 'Đặt lại vị trí và kích thước'}
           </Button>
         </>
       )}

@@ -35,7 +35,11 @@ function transformsEqual(
       right !== undefined &&
       left.scale === right.scale &&
       left.x === right.x &&
-      left.y === right.y)
+      left.y === right.y &&
+      left.rotation === right.rotation &&
+      left.flipX === right.flipX &&
+      left.flipY === right.flipY &&
+      left.opacity === right.opacity)
   );
 }
 

@@ -296,6 +296,35 @@ describe('toPremiereSequence', () => {
     ]);
   });
 
+  it('giữ màu nền và các trường xoay, lật, độ trong suốt của clip', () => {
+    const transform = { scale: 1, x: 0, y: 0, rotation: 30, flipX: true, opacity: 0.4 };
+    const clip = {
+      id: 'a',
+      kind: 'image' as const,
+      assetId: image.id,
+      start: 0,
+      trimStart: 0,
+      trimEnd: 1,
+    };
+    const styled = toPremiereSequence(
+      project({
+        background: '#FFCC00',
+        tracks: [{ id: 'main', muted: false, clips: [{ ...clip, transform }] }],
+      }),
+      assets,
+      new Map(),
+    );
+    const plain = toPremiereSequence(
+      project({ tracks: [{ id: 'main', muted: false, clips: [clip] }] }),
+      assets,
+      new Map(),
+    );
+
+    expect(styled.background).toBe('#FFCC00');
+    expect(styled.tracks[0]?.items[0]?.transform).toEqual(transform);
+    expect(plain).not.toHaveProperty('background');
+  });
+
   it('báo lỗi tiếng Việt khi tệp đã bị xóa hoặc dự án trống', () => {
     const missing = project({
       tracks: [

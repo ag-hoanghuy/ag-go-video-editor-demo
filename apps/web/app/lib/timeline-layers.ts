@@ -144,14 +144,23 @@ export function getMediaLayerBox(
   };
 }
 
-// CSS cho thẻ phủ kín khung: dời theo x, y rồi thu phóng quanh tâm.
+// CSS cho thẻ phủ kín khung: dời theo x, y rồi xoay, lật và thu phóng quanh tâm.
 export function getLayerTransformStyle(
   transform: TimelineClipTransform,
   frame: { width: number; height: number },
 ): string {
   const offsetX = (transform.x * frame.width) / 2;
   const offsetY = (-transform.y * frame.height) / 2;
-  return `translate(${offsetX}px, ${offsetY}px) scale(${transform.scale})`;
+  const rotation = transform.rotation ? ` rotate(${transform.rotation}deg)` : '';
+  const scaleX = transform.scale * (transform.flipX ? -1 : 1);
+  const scaleY = transform.scale * (transform.flipY ? -1 : 1);
+  const scale = scaleX === scaleY ? `scale(${scaleX})` : `scale(${scaleX}, ${scaleY})`;
+
+  return `translate(${offsetX}px, ${offsetY}px)${rotation} ${scale}`;
+}
+
+export function getLayerOpacity(transform: TimelineClipTransform): number {
+  return Math.min(Math.max(transform.opacity ?? 1, 0), 1);
 }
 
 export function getTextFontSize(size: number, frameHeight: number): number {

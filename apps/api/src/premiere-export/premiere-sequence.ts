@@ -70,6 +70,8 @@ export interface PremiereSequence {
   name: string;
   packageName: string;
   canvas: ProjectCanvas;
+  // Màu nền dự án '#RRGGBB'; không có nghĩa là nền đen mặc định.
+  background?: string;
   fps: number;
   media: PremiereMedia[];
   tracks: PremiereTrack[];
@@ -235,6 +237,7 @@ export function toPremiereSequence(
     name: project.name,
     packageName: toExportProjectName(project.name, project.id),
     canvas: project.timeline.canvas ?? defaultCanvas,
+    ...(project.timeline.background ? { background: project.timeline.background } : {}),
     fps: premiereFps,
     media: [...media.values()],
     tracks: tracks.filter((track) => track.items.length > 0),

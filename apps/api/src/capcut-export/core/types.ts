@@ -8,6 +8,8 @@ export interface Timeline {
   /** Tên project = tên thư mục = tên hiển thị trong CapCut. Chỉ gồm A-Z a-z 0-9 _ - (tối đa 64 ký tự). */
   name: string;
   canvas: { width: number; height: number };
+  /** Màu nền '#RRGGBB' sau clip track chính. Bỏ trống là nền đen mặc định. */
+  background?: string;
   fps: number;
   assets: TimelineAsset[];
   /** Thứ tự mảng = thứ tự lớp: track đầu tiên nằm dưới cùng. */
@@ -82,6 +84,12 @@ export interface ClipLayout {
   scale?: number;
   x?: number;
   y?: number;
+  /** Độ, dương là quay theo chiều kim đồng hồ. Mặc định 0. */
+  rotation?: number;
+  /** Độ trong suốt 0..1 (1 là đục). Mặc định 1. */
+  alpha?: number;
+  flipHorizontal?: boolean;
+  flipVertical?: boolean;
 }
 
 /** Nguồn media. Web thật có thể cài bằng stream tải từ storage thay vì đọc đĩa. */

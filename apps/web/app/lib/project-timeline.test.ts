@@ -88,7 +88,17 @@ describe('fromProjectTimeline', () => {
     expect(fromProjectTimeline({ tracks: [] })).toEqual({
       tracks: [{ id: mainTimelineTrackId, clips: [], muted: false }],
       canvas: { width: 1920, height: 1080 },
+      background: '#000000',
     });
+  });
+
+  it('màu nền: nền đen không lưu trường background, màu khác lưu và mở lại đúng', () => {
+    const black = toProjectTimeline(tracks, [media('local-1', 'asset-1')], canvas)!;
+    const white = toProjectTimeline(tracks, [media('local-1', 'asset-1')], canvas, '#FFFFFF')!;
+
+    expect(black).not.toHaveProperty('background');
+    expect(white.background).toBe('#FFFFFF');
+    expect(fromProjectTimeline(white).background).toBe('#FFFFFF');
   });
 });
 

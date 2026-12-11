@@ -35,18 +35,26 @@ function isProjectSummary(value: unknown): value is ProjectSummary {
   );
 }
 
+function isOptionalNumber(value: unknown): boolean {
+  return value === undefined || typeof value === 'number';
+}
+
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === 'boolean';
+}
+
 function isOptionalTransform(value: unknown): boolean {
   return (
     value === undefined ||
     (isRecord(value) &&
       typeof value.scale === 'number' &&
       typeof value.x === 'number' &&
-      typeof value.y === 'number')
+      typeof value.y === 'number' &&
+      isOptionalNumber(value.rotation) &&
+      isOptionalBoolean(value.flipX) &&
+      isOptionalBoolean(value.flipY) &&
+      isOptionalNumber(value.opacity))
   );
-}
-
-function isOptionalNumber(value: unknown): boolean {
-  return value === undefined || typeof value === 'number';
 }
 
 function isProjectClip(clip: unknown): boolean {
@@ -78,6 +86,7 @@ function isProjectTimeline(value: unknown): value is ProjectTimeline {
       (isRecord(value.canvas) &&
         typeof value.canvas.width === 'number' &&
         typeof value.canvas.height === 'number')) &&
+    (value.background === undefined || typeof value.background === 'string') &&
     Array.isArray(value.tracks) &&
     value.tracks.every(
       (track) =>

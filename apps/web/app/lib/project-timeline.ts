@@ -3,7 +3,7 @@ import type {
   ProjectTimeline,
   ProjectTimelineClip,
 } from '@ag-go-video-editor/shared';
-import { defaultProjectCanvas } from './canvas';
+import { defaultCanvasBackground, defaultProjectCanvas } from './canvas';
 import type { LocalMediaItem } from './local-media';
 import type { TimelineClip } from './timeline';
 import { createTimelineTracks, mainTimelineTrackId, type TimelineTrack } from './timeline-tracks';
@@ -13,6 +13,7 @@ export function toProjectTimeline(
   tracks: readonly TimelineTrack[],
   mediaItems: readonly LocalMediaItem[],
   canvas: ProjectCanvas,
+  background: string = defaultCanvasBackground,
 ): ProjectTimeline | null {
   const assetIds = new Map(mediaItems.map((media) => [media.id, media.assetId]));
   let isWaitingForUpload = false;
@@ -46,6 +47,7 @@ export function toProjectTimeline(
 
   const timeline: ProjectTimeline = {
     canvas,
+    ...(background === defaultCanvasBackground ? {} : { background }),
     tracks: tracks.map((track) => ({
       id: track.id,
       ...(track.kind ? { kind: track.kind } : {}),
@@ -77,6 +79,7 @@ function fromProjectClip(clip: ProjectTimelineClip): TimelineClip {
 export function fromProjectTimeline(timeline: ProjectTimeline): {
   tracks: TimelineTrack[];
   canvas: ProjectCanvas;
+  background: string;
 } {
   const tracks = timeline.tracks.map((track): TimelineTrack => ({
     id: track.id,
@@ -88,6 +91,7 @@ export function fromProjectTimeline(timeline: ProjectTimeline): {
   return {
     tracks: tracks[0]?.id === mainTimelineTrackId ? tracks : createTimelineTracks(),
     canvas: timeline.canvas ?? defaultProjectCanvas,
+    background: timeline.background ?? defaultCanvasBackground,
   };
 }
 

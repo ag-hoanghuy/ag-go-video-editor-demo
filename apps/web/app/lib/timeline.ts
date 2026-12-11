@@ -5,6 +5,12 @@ export interface TimelineClipTransform {
   scale: number;
   x: number;
   y: number;
+  // Độ, dương là quay theo chiều kim đồng hồ như CapCut; thiếu là 0.
+  rotation?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  // 0..1, thiếu là 1 (đục hoàn toàn).
+  opacity?: number;
 }
 
 export interface TimelineTextStyle {

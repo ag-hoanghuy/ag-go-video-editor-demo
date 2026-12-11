@@ -29,6 +29,7 @@ function guideText(name: string): string {
     `- Đã kiểm trên CapCut Windows ${TESTED_CAPCUT_VERSION}. Phiên bản khác chưa kiểm.`,
     '- Nếu CapCut hiện hộp thoại Link media: đừng chọn file, hãy báo lại vì đó là lỗi của gói.',
     '- Không xóa hay đổi tên thư mục media bên trong project.',
+    '- Màu nền của dự án nằm ở mục Canvas của từng clip trên track chính; chỗ trống của track chính vẫn là nền đen.',
     '',
   ].join('\r\n');
 }

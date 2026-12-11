@@ -1,7 +1,13 @@
 import type { ProjectCanvas } from '@ag-go-video-editor/shared';
-import { Button, Dropdown, type MenuProps } from 'antd';
+import { Button, ColorPicker, Dropdown, type MenuProps } from 'antd';
 import { Check } from 'lucide-react';
-import { canvasPresets, findCanvasPreset, isSameCanvas, type CanvasPreset } from '../lib/canvas';
+import {
+  canvasBackgroundPresets,
+  canvasPresets,
+  findCanvasPreset,
+  isSameCanvas,
+  type CanvasPreset,
+} from '../lib/canvas';
 
 const originalKey = 'original';
 const shapeBox = { width: 20, height: 16 };
@@ -29,14 +35,56 @@ function RatioLabel({ title, description }: { title: string; description: string
   );
 }
 
-export function CanvasRatioMenu({
-  canvas,
-  originalCanvas,
+// Màu nền khung hình dùng chung cho cả dự án, hiện ở chỗ hình không phủ kín khung.
+function BackgroundPicker({
+  background,
   onChange,
 }: {
+  background: string;
+  onChange: (background: string) => void;
+}) {
+  return (
+    <div className="canvas-background-section">
+      <span className="canvas-background-title">Nền</span>
+      <div className="canvas-background-swatches">
+        {canvasBackgroundPresets.map((color) => (
+          <button
+            key={color}
+            type="button"
+            className={`canvas-background-swatch${color === background ? ' canvas-background-swatch-active' : ''}`}
+            style={{ background: color }}
+            aria-label={`Nền ${color}`}
+            aria-pressed={color === background}
+            onClick={() => onChange(color)}
+          />
+        ))}
+        <ColorPicker
+          size="small"
+          disabledAlpha
+          value={background}
+          onChangeComplete={(color) => onChange(color.toHexString().toUpperCase())}
+        >
+          <Button size="small" className="canvas-background-custom">
+            Màu khác
+          </Button>
+        </ColorPicker>
+      </div>
+    </div>
+  );
+}
+
+export function CanvasRatioMenu({
+  canvas,
+  background,
+  originalCanvas,
+  onChange,
+  onBackgroundChange,
+}: {
   canvas: ProjectCanvas;
+  background: string;
   originalCanvas: ProjectCanvas | null;
   onChange: (canvas: ProjectCanvas) => void;
+  onBackgroundChange: (background: string) => void;
 }) {
   const preset = findCanvasPreset(canvas);
   const isOriginal = isSameCanvas(originalCanvas, canvas);
@@ -78,6 +126,12 @@ export function CanvasRatioMenu({
       trigger={['click']}
       placement="bottomLeft"
       rootClassName="canvas-ratio-dropdown"
+      popupRender={(menu) => (
+        <div className="canvas-ratio-popup">
+          {menu}
+          <BackgroundPicker background={background} onChange={onBackgroundChange} />
+        </div>
+      )}
       menu={{
         items,
         onClick: ({ key }) => {

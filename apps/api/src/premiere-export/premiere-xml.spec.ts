@@ -1,3 +1,4 @@
+import type { ProjectClipTransform } from '@ag-go-video-editor/shared';
 import { describe, expect, it } from 'vitest';
 import type { PremiereSequence } from './premiere-sequence';
 import { buildPremiereXml } from './premiere-xml';
@@ -157,6 +158,63 @@ describe('buildPremiereXml', () => {
       '<parameterid>fontstyle</parameterid><name>Style</name><value>0</value>',
     );
     expect(plain).toContain('<horiz>-0.2</horiz><vert>-0.12963</vert>');
+  });
+
+  it('xoay vào Basic Motion, độ trong suốt thành bộ lọc Opacity; lật hai chiều thành xoay thêm 180°', () => {
+    const styledItem = (transform: Partial<ProjectClipTransform>) => ({
+      type: 'media' as const,
+      assetId: 'main-asset',
+      startFrame: 0,
+      endFrame: 30,
+      inFrame: 0,
+      transform: { scale: 1, x: 0, y: 0, ...transform },
+      audio: fullVolume,
+    });
+    const styled = (transform: Partial<ProjectClipTransform>) =>
+      buildPremiereXml({
+        ...sequence,
+        tracks: [{ kind: 'video', muted: false, items: [styledItem(transform)] }],
+      });
+    const rotationParameter = (value: number) =>
+      `<parameterid>rotation</parameterid><name>Rotation</name><value>${value}</value>`;
+
+    const rotated = styled({ rotation: -30, opacity: 0.4 });
+    expect(rotated).toContain(rotationParameter(-30));
+    expect(rotated).toContain(
+      '<effectid>opacity</effectid><effectcategory>motion</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype><parameter><parameterid>opacity</parameterid><name>opacity</name><value>40</value>',
+    );
+    expect(styled({ rotation: 10, flipX: true, flipY: true })).toContain(rotationParameter(190));
+
+    const flippedOnce = styled({ flipX: true });
+    expect(flippedOnce).not.toContain('<parameterid>rotation</parameterid>');
+    expect(flippedOnce).not.toContain('Flip');
+    expect(xml).not.toContain('<parameterid>rotation</parameterid>');
+    expect(xml).not.toContain('<effectid>opacity</effectid>');
+  });
+
+  it('màu nền thành Color Matte phủ cả sequence ở track dưới cùng, link của clip dời lên một track', () => {
+    const withBackground = buildPremiereXml({ ...sequence, background: '#FFCC00' });
+    const firstTrack = withBackground.slice(
+      withBackground.indexOf('<track>'),
+      withBackground.indexOf('</track>'),
+    );
+
+    expect(firstTrack).toContain('<generatoritem id="clipitem-');
+    expect(firstTrack).toContain('<name>Nền</name>');
+    expect(firstTrack).toContain('<start>0</start><end>240</end><in>0</in><out>240</out>');
+    expect(firstTrack).toContain(
+      '<effectid>Color</effectid><effectcategory>Matte</effectcategory><effecttype>generator</effecttype>',
+    );
+    expect(firstTrack).toContain(
+      '<parameterid>fillcolor</parameterid><name>Color</name><value><alpha>255</alpha><red>255</red><green>204</green><blue>0</blue></value>',
+    );
+    expect(withBackground).toContain(
+      '<linkclipref>clipitem-1</linkclipref><mediatype>video</mediatype><trackindex>2</trackindex>',
+    );
+    expect(xml).toContain(
+      '<linkclipref>clipitem-1</linkclipref><mediatype>video</mediatype><trackindex>1</trackindex>',
+    );
+    expect(xml).not.toContain('<effectid>Color</effectid>');
   });
 
   it('không có track tiếng khi media không có tiếng', () => {

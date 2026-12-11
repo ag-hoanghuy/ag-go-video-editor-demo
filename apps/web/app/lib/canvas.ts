@@ -48,6 +48,16 @@ export const canvasPresets: CanvasPreset[] = [
 ];
 
 export const defaultProjectCanvas: ProjectCanvas = { width: 1920, height: 1080 };
+// Nền đen như trước khi có màu nền; dự án nền đen không lưu trường background.
+export const defaultCanvasBackground = '#000000';
+export const canvasBackgroundPresets = [
+  '#000000',
+  '#FFFFFF',
+  '#808080',
+  '#1677FF',
+  '#E53935',
+  '#FDD835',
+];
 
 export function findCanvasPreset(canvas: ProjectCanvas): CanvasPreset | null {
   return (

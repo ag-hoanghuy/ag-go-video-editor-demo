@@ -135,6 +135,8 @@ export function PreviewSelection({
         top: box.centerY - box.height / 2,
         width: box.width,
         height: box.height,
+        // Khung chọn xoay cùng clip; thu phóng tính theo khoảng cách tới tâm nên không đổi.
+        transform: transform.rotation ? `rotate(${transform.rotation}deg)` : undefined,
       }}
       aria-label="Kéo để dời vị trí"
       onPointerDown={(event) => begin('move', event)}

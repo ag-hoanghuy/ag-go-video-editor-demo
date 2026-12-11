@@ -1,7 +1,7 @@
 import type { ProjectTimeline } from '@ag-go-video-editor/shared';
 import { describe, expect, it } from 'vitest';
 import { toCapcutTimeline, type CapcutSourceAsset } from './capcut-timeline';
-import { CapcutExportError, validateTimeline } from './core';
+import { CapcutExportError, validateTimeline, type MediaClip } from './core';
 
 const projectId = '5cbf2d54-14d9-43a0-9a7c-4739c0570243';
 const video: CapcutSourceAsset = {
@@ -240,6 +240,52 @@ describe('toCapcutTimeline', () => {
     // Fade out 9 giây trên clip 4 giây kẹp còn nửa clip; track tắt tiếng thì âm lượng 0.
     expect(timeline.tracks[2]?.clips[0]).toMatchObject({ volume: 0, fadeOutMs: 2000 });
     expect(() => validateTimeline(timeline)).not.toThrow();
+  });
+
+  it('xoay, độ trong suốt, lật và màu nền chỉ ghi khi khác mặc định', () => {
+    const timeline = toCapcutTimeline(
+      project({
+        background: '#FFCC00',
+        tracks: [
+          {
+            id: 'main',
+            muted: false,
+            clips: [
+              {
+                id: 'styled',
+                kind: 'image',
+                assetId: image.id,
+                start: 0,
+                trimStart: 0,
+                trimEnd: 2,
+                transform: { scale: 0.5, x: 0, y: 0, rotation: -45, opacity: 1.4, flipY: true },
+              },
+              {
+                id: 'faded',
+                kind: 'image',
+                assetId: image.id,
+                start: 2,
+                trimStart: 0,
+                trimEnd: 2,
+                transform: { scale: 1, x: 0, y: 0, opacity: 0.25, flipX: true },
+              },
+              { id: 'plain', kind: 'image', assetId: image.id, start: 4, trimStart: 0, trimEnd: 2 },
+            ],
+          },
+        ],
+      }),
+      assets,
+    );
+    const layouts = timeline.tracks[0]?.clips.map((clip) => (clip as MediaClip).layout);
+
+    expect(timeline.background).toBe('#FFCC00');
+    expect(layouts).toEqual([
+      { scale: 0.5, x: 0, y: 0, rotation: -45, flipVertical: true },
+      { scale: 1, x: 0, y: 0, alpha: 0.25, flipHorizontal: true },
+      { scale: 1, x: 0, y: 0 },
+    ]);
+    expect(() => validateTimeline(timeline)).not.toThrow();
+    expect(() => validateTimeline({ ...timeline, background: 'yellow' })).toThrow(/#RRGGBB/);
   });
 
   it('mặc định khung 1920x1080 và bỏ chữ rỗng', () => {

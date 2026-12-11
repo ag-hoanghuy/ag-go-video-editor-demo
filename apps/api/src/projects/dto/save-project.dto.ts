@@ -51,6 +51,26 @@ export class ProjectClipTransformDto implements ProjectClipTransform {
   @Min(-10, { message: 'y nằm ngoài phạm vi cho phép.' })
   @Max(10, { message: 'y nằm ngoài phạm vi cho phép.' })
   y!: number;
+
+  @IsOptional()
+  @IsNumber(finiteNumber, { message: 'Góc xoay phải là số.' })
+  @Min(-360, { message: 'Góc xoay tối thiểu là -360°.' })
+  @Max(360, { message: 'Góc xoay tối đa là 360°.' })
+  rotation?: number;
+
+  @IsOptional()
+  @IsBoolean({ message: 'flipX phải là true hoặc false.' })
+  flipX?: boolean;
+
+  @IsOptional()
+  @IsBoolean({ message: 'flipY phải là true hoặc false.' })
+  flipY?: boolean;
+
+  @IsOptional()
+  @IsNumber(finiteNumber, { message: 'Độ trong suốt phải là số.' })
+  @Min(0, { message: 'Độ trong suốt không được âm.' })
+  @Max(1, { message: 'Độ trong suốt tối đa là 100%.' })
+  opacity?: number;
 }
 
 export class ProjectTextStyleDto implements ProjectTextStyle {
@@ -168,6 +188,10 @@ export class ProjectTimelineDto implements ProjectTimeline {
   @ValidateNested()
   @Type(() => ProjectCanvasDto)
   canvas?: ProjectCanvasDto;
+
+  @IsOptional()
+  @Matches(/^#[0-9a-f]{6}$/i, { message: 'Màu nền phải có dạng #RRGGBB.' })
+  background?: string;
 
   @IsArray({ message: 'tracks phải là mảng.' })
   @ArrayMinSize(1, { message: 'Dự án phải có track chính.' })

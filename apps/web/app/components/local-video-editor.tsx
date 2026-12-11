@@ -59,7 +59,12 @@ import {
   readLocalVideoMetadata,
   type LocalMediaItem,
 } from '../lib/local-media';
-import { defaultProjectCanvas, fitCanvasInto, getOriginalCanvas } from '../lib/canvas';
+import {
+  defaultCanvasBackground,
+  defaultProjectCanvas,
+  fitCanvasInto,
+  getOriginalCanvas,
+} from '../lib/canvas';
 import { libraryWidthRange, timelineHeightRange } from '../lib/editor-layout';
 import { readTimelineZoom, writeTimelineZoom } from '../lib/timeline-zoom-storage';
 import {
@@ -72,6 +77,7 @@ import {
 } from '../lib/timeline';
 import {
   getClipTransform,
+  getLayerOpacity,
   getLayerTransformStyle,
   getMediaLayerBox,
   measureTextLayerBox,
@@ -206,6 +212,7 @@ interface PreviewSelectionTarget {
 interface PreviewWorkspaceProps {
   activePlayerIndex: PreviewPlayerIndex;
   canvas: ProjectCanvas;
+  background: string;
   originalCanvas: ProjectCanvas | null;
   firstPlayerRef: RefObject<HTMLVideoElement | null>;
   isPlaying: boolean;
@@ -221,6 +228,7 @@ interface PreviewWorkspaceProps {
   timelineTime: number;
   tracks: TimelineTrack[];
   onCanvasChange: (canvas: ProjectCanvas) => void;
+  onBackgroundChange: (background: string) => void;
   onTransformStart: () => void;
   onTransformChange: (change: { x: number; y: number; scaleFactor: number }) => void;
   onTransformEnd: () => void;
@@ -598,6 +606,7 @@ function ToolRail({
 function PreviewWorkspace({
   activePlayerIndex,
   canvas,
+  background,
   originalCanvas,
   firstPlayerRef,
   isPlaying,
@@ -613,6 +622,7 @@ function PreviewWorkspace({
   timelineTime,
   tracks,
   onCanvasChange,
+  onBackgroundChange,
   onTransformStart,
   onTransformChange,
   onTransformEnd,
@@ -632,7 +642,10 @@ function PreviewWorkspace({
     : stageSize;
   const mainStyle =
     isTimelineMode && mainTransform && frame.width > 0
-      ? { transform: getLayerTransformStyle(mainTransform, frame) }
+      ? {
+          transform: getLayerTransformStyle(mainTransform, frame),
+          opacity: getLayerOpacity(mainTransform),
+        }
       : undefined;
   const selectionTransform = selection ? getClipTransform(selection.clip) : null;
   const selectionBox =
@@ -663,8 +676,10 @@ function PreviewWorkspace({
       <div className="preview-overlay-start">
         <CanvasRatioMenu
           canvas={canvas}
+          background={background}
           originalCanvas={originalCanvas}
           onChange={onCanvasChange}
+          onBackgroundChange={onBackgroundChange}
         />
       </div>
 
@@ -678,7 +693,11 @@ function PreviewWorkspace({
         {/* Bấm vào chỗ trống trong khung (khung chọn tự chặn sự kiện) thì bỏ chọn clip như CapCut. */}
         <div
           className={`preview-canvas${isTimelineMode ? ' preview-canvas-timeline' : ''}`}
-          style={{ width: frame.width, height: frame.height }}
+          style={{
+            width: frame.width,
+            height: frame.height,
+            ...(isTimelineMode ? { background } : {}),
+          }}
           onPointerDown={isTimelineMode ? onClearSelection : undefined}
         >
           {/* Nội dung bị cắt theo khung; khung chọn nằm ngoài để tay nắm ở góc vẫn bấm được khi lớp phủ kín khung. */}
@@ -791,6 +810,7 @@ export function LocalVideoEditor() {
     pixelsPerSecond: null,
   });
   const [canvas, setCanvas] = useState<ProjectCanvas>(defaultProjectCanvas);
+  const [background, setBackground] = useState(defaultCanvasBackground);
   const [leftPanel, setLeftPanel] = useState<LeftPanel>('media');
   const editorLayout = useEditorLayout();
   const { layout } = editorLayout;
@@ -1464,10 +1484,12 @@ export function LocalVideoEditor() {
   const projectPersistence = useProjectPersistence({
     tracks: timelineTracks,
     canvas,
+    background,
     mediaItems: editorState.mediaItems,
-    onProjectLoaded: (tracks, loadedCanvas, projectId) => {
+    onProjectLoaded: (tracks, loadedCanvas, loadedBackground, projectId) => {
       dispatch({ type: 'load-timeline', tracks });
       setCanvas(loadedCanvas);
+      setBackground(loadedBackground);
       setCurrentTimelineTime(0);
       setTimelineZoomRequest((request) => ({
         version: request.version + 1,
@@ -1867,6 +1889,7 @@ export function LocalVideoEditor() {
             <PreviewWorkspace
               activePlayerIndex={activePlayerIndex}
               canvas={canvas}
+              background={background}
               originalCanvas={originalCanvas}
               firstPlayerRef={firstPreviewPlayerRef}
               isPlaying={isPlaying}
@@ -1884,6 +1907,10 @@ export function LocalVideoEditor() {
               onCanvasChange={(nextCanvas) => {
                 // Khung tỉ lệ chỉ vẽ khi xem theo dòng thời gian; đổi tỉ lệ thì chuyển sang để thấy ngay.
                 setCanvas(nextCanvas);
+                showTimelineEdit();
+              }}
+              onBackgroundChange={(nextBackground) => {
+                setBackground(nextBackground);
                 showTimelineEdit();
               }}
               onTransformStart={handlePreviewTransformStart}

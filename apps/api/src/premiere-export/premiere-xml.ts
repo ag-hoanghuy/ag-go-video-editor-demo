@@ -51,6 +51,21 @@ function parameter(id: string, name: string, value: string): string {
   return `<parameter><parameterid>${id}</parameterid><name>${name}</name><value>${value}</value></parameter>`;
 }
 
+function colorValue(hex: string): string {
+  const red = parseInt(hex.slice(1, 3), 16);
+  const green = parseInt(hex.slice(3, 5), 16);
+  const blue = parseInt(hex.slice(5, 7), 16);
+  return `<alpha>255</alpha><red>${red}</red><green>${green}</green><blue>${blue}</blue>`;
+}
+
+/*
+ * Rotation dương là quay theo chiều kim đồng hồ như app. Premiere không dịch hiệu ứng lật nào từ XML
+ * (Horizontal/Vertical Flip, Flop đều báo "not translated"); lật cả hai chiều đúng bằng xoay thêm 180°.
+ */
+function premiereRotation(transform: ProjectClipTransform): number {
+  return (transform.rotation ?? 0) + (transform.flipX && transform.flipY ? 180 : 0);
+}
+
 /*
  * Scale 1 của app = vừa khít khung; Premiere tính scale theo kích thước gốc (100 = nguyên cỡ).
  * Premiere đổi center thành độ lệch tâm = horiz × rộng gốc, vert × cao gốc (vert dương là xuống),
@@ -67,8 +82,35 @@ function motionFilter(
   const scale = transform.scale * fit * 100;
   const horiz = (transform.x * width) / 2 / sourceWidth;
   const vert = (-transform.y * height) / 2 / sourceHeight;
+  const rotation = premiereRotation(transform);
+  const rotationParameter = rotation
+    ? parameter('rotation', 'Rotation', formatNumber(rotation))
+    : '';
 
-  return `<filter><effect><name>Basic Motion</name><effectid>basic</effectid><effectcategory>motion</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype>${parameter('scale', 'Scale', formatNumber(scale))}${parameter('center', 'Center', `<horiz>${formatNumber(horiz)}</horiz><vert>${formatNumber(vert)}</vert>`)}</effect></filter>`;
+  return `<filter><effect><name>Basic Motion</name><effectid>basic</effectid><effectcategory>motion</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype>${parameter('scale', 'Scale', formatNumber(scale))}${rotationParameter}${parameter('center', 'Center', `<horiz>${formatNumber(horiz)}</horiz><vert>${formatNumber(vert)}</vert>`)}</effect></filter>`;
+}
+
+// Opacity của Premiere tính theo phần trăm 0..100.
+function opacityFilter(transform: ProjectClipTransform): string {
+  const opacity = Math.min(Math.max(transform.opacity ?? 1, 0), 1);
+
+  if (opacity === 1) {
+    return '';
+  }
+
+  return `<filter><effect><name>Opacity</name><effectid>opacity</effectid><effectcategory>motion</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype>${parameter('opacity', 'opacity', formatNumber(opacity * 100))}</effect></filter>`;
+}
+
+// Màu nền dự án: lớp Color Matte phủ cả sequence ở track video dưới cùng.
+function backgroundTrack(
+  id: string,
+  color: string,
+  durationFrames: number,
+  sequence: PremiereSequence,
+): string {
+  const matte = `<effect><name>Color</name><effectid>Color</effectid><effectcategory>Matte</effectcategory><effecttype>generator</effecttype><mediatype>video</mediatype>${parameter('fillcolor', 'Color', colorValue(color))}</effect>`;
+
+  return `<track><generatoritem id="${id}"><name>Nền</name><enabled>TRUE</enabled><duration>${durationFrames}</duration>${rateElement(sequence.fps)}<start>0</start><end>${durationFrames}</end><in>0</in><out>${durationFrames}</out>${matte}</generatoritem><enabled>TRUE</enabled><locked>FALSE</locked></track>`;
 }
 
 function fileElement(
@@ -108,10 +150,7 @@ function clipTiming(
 
 function textItem(item: PremiereTextItem, id: string, sequence: PremiereSequence): string {
   const { content, size, color, bold } = item.text;
-  const red = parseInt(color.slice(1, 3), 16);
-  const green = parseInt(color.slice(3, 5), 16);
-  const blue = parseInt(color.slice(5, 7), 16);
-  const generator = `<effect><name>Text</name><effectid>Text</effectid><effectcategory>Text</effectcategory><effecttype>generator</effecttype><mediatype>video</mediatype>${parameter('str', 'Text', escapeXml(content))}${parameter('fontname', 'Font', textFont)}${parameter('fontsize', 'Size', formatNumber(size * textSizeFactor))}${parameter('fontstyle', 'Style', bold ? boldFontStyle : plainFontStyle)}${parameter('fontalign', 'Alignment', '2')}${parameter('fontcolor', 'Font Color', `<alpha>255</alpha><red>${red}</red><green>${green}</green><blue>${blue}</blue>`)}${parameter('origin', 'Origin', `<horiz>${formatNumber(item.transform.x / 2)}</horiz><vert>${formatNumber(-item.transform.y / 2 + size * textAnchorOffset)}</vert>`)}</effect>`;
+  const generator = `<effect><name>Text</name><effectid>Text</effectid><effectcategory>Text</effectcategory><effecttype>generator</effecttype><mediatype>video</mediatype>${parameter('str', 'Text', escapeXml(content))}${parameter('fontname', 'Font', textFont)}${parameter('fontsize', 'Size', formatNumber(size * textSizeFactor))}${parameter('fontstyle', 'Style', bold ? boldFontStyle : plainFontStyle)}${parameter('fontalign', 'Alignment', '2')}${parameter('fontcolor', 'Font Color', colorValue(color))}${parameter('origin', 'Origin', `<horiz>${formatNumber(item.transform.x / 2)}</horiz><vert>${formatNumber(-item.transform.y / 2 + size * textAnchorOffset)}</vert>`)}</effect>`;
 
   // Premiere bỏ qua Basic Motion trên chữ nên vị trí chỉ đặt qua origin.
   return `<generatoritem id="${id}"><name>${escapeXml(content)}</name><enabled>TRUE</enabled><duration>${item.endFrame - item.startFrame}</duration>${clipTiming(item, sequence)}${generator}</generatoritem>`;
@@ -177,6 +216,8 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
   const videoTracks: string[] = [];
   const audioTracks: string[] = [];
   const rate = rateElement(sequence.fps);
+  // Track nền nằm dưới cùng nên chỉ số track trong link của các clip dời lên một.
+  const backgroundTrackCount = sequence.background ? 1 : 0;
   let clipIndex = 0;
   let durationFrames = 0;
 
@@ -212,7 +253,7 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
       continue;
     }
 
-    const trackIndex = videoTracks.length;
+    const trackIndex = backgroundTrackCount + videoTracks.length;
     const videoItems: string[] = [];
     const audioItems: string[] = [];
 
@@ -239,7 +280,7 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
       const name = escapeXml(media.file);
 
       videoItems.push(
-        `<clipitem id="${id}"><name>${name}</name><enabled>TRUE</enabled><duration>${media.durationFrames}</duration>${clipTiming(item, sequence)}${fileElement(media, sequence, writtenFiles)}${motionFilter(item.transform, media.width, media.height, sequence)}${links}</clipitem>`,
+        `<clipitem id="${id}"><name>${name}</name><enabled>TRUE</enabled><duration>${media.durationFrames}</duration>${clipTiming(item, sequence)}${fileElement(media, sequence, writtenFiles)}${motionFilter(item.transform, media.width, media.height, sequence)}${opacityFilter(item.transform)}${links}</clipitem>`,
       );
 
       if (media.audio) {
@@ -266,6 +307,12 @@ export function buildPremiereXml(sequence: PremiereSequence): string {
         `<track>${audioItems.join('')}<enabled>TRUE</enabled><locked>FALSE</locked></track>`,
       );
     }
+  }
+
+  if (sequence.background) {
+    videoTracks.unshift(
+      backgroundTrack(`clipitem-${++clipIndex}`, sequence.background, durationFrames, sequence),
+    );
   }
 
   const format = `<format><samplecharacteristics>${rate}<width>${sequence.canvas.width}</width><height>${sequence.canvas.height}</height><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics></format>`;

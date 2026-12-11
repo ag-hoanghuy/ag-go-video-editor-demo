@@ -1,5 +1,6 @@
 import type {
   ProjectCanvas,
+  ProjectClipTransform,
   ProjectTimeline,
   ProjectTimelineClip,
 } from '@ag-go-video-editor/shared';
@@ -8,6 +9,7 @@ import { getClipAudioSettings } from '../project-export/clip-audio';
 import { toExportMediaFile, toExportProjectName } from '../project-export/export-names';
 import {
   CapcutExportError,
+  type ClipLayout,
   type MediaClip,
   type TextClip,
   type Timeline,
@@ -83,6 +85,21 @@ function toClipTiming(
 
   const durationMs = endMs - startMs;
   return durationMs > 0 ? { startMs, durationMs, sourceStartMs } : null;
+}
+
+// Chỉ ghi xoay, độ trong suốt, lật khi khác mặc định; core tự điền mặc định như bản đã kiểm.
+function toClipLayout(transform: ProjectClipTransform | undefined): ClipLayout {
+  const opacity = Math.min(Math.max(transform?.opacity ?? 1, 0), 1);
+
+  return {
+    scale: transform?.scale ?? 1,
+    x: transform?.x ?? 0,
+    y: transform?.y ?? 0,
+    ...(transform?.rotation ? { rotation: transform.rotation } : {}),
+    ...(opacity < 1 ? { alpha: opacity } : {}),
+    ...(transform?.flipX ? { flipHorizontal: true } : {}),
+    ...(transform?.flipY ? { flipVertical: true } : {}),
+  };
 }
 
 // Track tắt tiếng giữ clip nhưng âm lượng 0 (CapCut hiện -∞ dB) để người dùng bật lại được.
@@ -197,11 +214,7 @@ export function toCapcutTimeline(
               ...toClipAudio(clip, timing.durationMs, track.muted),
             }
           : {}),
-        layout: {
-          scale: clip.transform?.scale ?? 1,
-          x: clip.transform?.x ?? 0,
-          y: clip.transform?.y ?? 0,
-        },
+        layout: toClipLayout(clip.transform),
       });
       mediaEndMs = timing.startMs + timing.durationMs;
     }
@@ -222,6 +235,7 @@ export function toCapcutTimeline(
   return {
     name: toExportProjectName(project.name, project.id),
     canvas: project.timeline.canvas ?? defaultCanvas,
+    ...(project.timeline.background ? { background: project.timeline.background } : {}),
     fps: capcutFps,
     assets: [...usedAssets.values()],
     tracks,

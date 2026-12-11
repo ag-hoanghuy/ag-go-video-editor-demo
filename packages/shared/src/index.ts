@@ -141,6 +141,13 @@ export interface ProjectClipTransform {
   scale: number;
   x: number;
   y: number;
+  // Độ, dương là quay theo chiều kim đồng hồ như CapCut/Premiere; thiếu là 0.
+  rotation?: number;
+  // Lật quanh tâm clip; thiếu là không lật.
+  flipX?: boolean;
+  flipY?: boolean;
+  // 0..1, 1 là đục hoàn toàn; thiếu là 1.
+  opacity?: number;
 }
 
 export interface ProjectTextStyle {
@@ -181,6 +188,8 @@ export interface ProjectCanvas {
 export interface ProjectTimeline {
   // Thiếu ở dự án lưu trước khi có tỉ lệ khung: mặc định 1920x1080.
   canvas?: ProjectCanvas;
+  // Màu nền khung hình '#RRGGBB' ở chỗ không có hình phủ; thiếu là đen.
+  background?: string;
   tracks: ProjectTimelineTrack[];
 }
 

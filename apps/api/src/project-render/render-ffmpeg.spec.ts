@@ -6,6 +6,7 @@ const fullVolume: RenderAudioSettings = { volume: 1, fadeIn: 0, fadeOut: 0 };
 
 const plan: RenderPlan = {
   canvas: { width: 1920, height: 1080 },
+  background: '#000000',
   fps: 30,
   durationSeconds: 6.5,
   assetIds: ['main', 'silent', 'image', 'music', 'sfx'],
@@ -127,7 +128,7 @@ describe('buildRenderArguments', () => {
   });
 
   it('nền đen đúng khung và thời lượng, xuất H.264/AAC mở nhanh', () => {
-    expect(filters[0]).toBe('color=c=black:s=1920x1080:r=30:d=6.5[base]');
+    expect(filters[0]).toBe('color=c=0x000000:s=1920x1080:r=30:d=6.5[base]');
     expect(args.slice(args.indexOf('-map')).join(' ')).toBe(
       '-map [videoOut] -map [audioOut] -t 6.5 -r 30 -threads 2 -c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart output.mp4',
     );
@@ -164,6 +165,58 @@ describe('buildRenderArguments', () => {
     expect(args).not.toContain('media/sfx.wav');
     expect(filters.at(-1)).toBe(
       '[silence][audio0][audio4]amix=inputs=3:duration=first:normalize=0[audioOut]',
+    );
+  });
+
+  it('màu nền dự án; lật, độ trong suốt rồi xoay quanh tâm với góc trống trong suốt', () => {
+    const styled = buildRenderArguments(
+      {
+        ...plan,
+        background: '#FFCC00',
+        tracks: [
+          {
+            muted: false,
+            layers: [
+              {
+                type: 'media',
+                assetId: 'image',
+                kind: 'image',
+                start: 0,
+                duration: 2,
+                sourceStart: 0,
+                transform: { scale: 0.5, x: 0, y: 0, rotation: 90, flipX: true, opacity: 0.4 },
+                audio: fullVolume,
+              },
+              {
+                type: 'media',
+                assetId: 'image',
+                kind: 'image',
+                start: 2,
+                duration: 2,
+                sourceStart: 0,
+                transform: { scale: 0.5, x: 0, y: 0, flipY: true },
+                audio: fullVolume,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        mediaFiles: new Map([['image', 'media/logo.png']]),
+        audioAssetIds: new Set(),
+        subtitleFiles: new Map(),
+        outputFile: 'output.mp4',
+      },
+      2,
+    );
+    const styledFilters = styled[styled.indexOf('-filter_complex') + 1]?.split(';') ?? [];
+
+    expect(styledFilters[0]).toBe('color=c=0xFFCC00:s=1920x1080:r=30:d=6.5[base]');
+    expect(styledFilters).toContain(
+      '[0:v]scale=w=960:h=540:force_original_aspect_ratio=decrease,setsar=1,hflip,format=rgba,colorchannelmixer=aa=0.4,rotate=1.5708:ow=rotw(1.5708):oh=roth(1.5708):c=none,setpts=PTS-STARTPTS+0/TB[layer0]',
+    );
+    expect(styledFilters).toContain(
+      '[1:v]scale=w=960:h=540:force_original_aspect_ratio=decrease,setsar=1,vflip,setpts=PTS-STARTPTS+2/TB[layer1]',
     );
   });
 });

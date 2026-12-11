@@ -40,6 +40,9 @@ function guideText(packageName: string): string {
     `- Giữ nguyên thư mục "${premiereMediaDirectory}" cạnh tệp XML, không đổi tên tệp bên trong.`,
     '- Chữ được nhập thành lớp chữ sửa được, dùng font Arial.',
     '- Nhạc nằm ở các track Audio riêng; âm lượng và fade của từng clip nằm trong Audio Levels (đường âm lượng trên clip).',
+    '- Màu nền của dự án là lớp Color Matte tên "Nền" ở track Video dưới cùng.',
+    '- Premiere không nhận hiệu ứng lật từ tệp XML. Clip lật cả ngang lẫn dọc được xuất thành xoay thêm 180°;',
+    '  clip chỉ lật một chiều cần thêm lại hiệu ứng Horizontal Flip hoặc Vertical Flip trong Premiere.',
     '',
   ].join('\r\n');
 }

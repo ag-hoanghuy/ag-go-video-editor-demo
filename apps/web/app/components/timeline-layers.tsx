@@ -3,6 +3,7 @@ import type { LocalMediaItem } from '../lib/local-media';
 import {
   getAudioSpans,
   getClipTransform,
+  getLayerOpacity,
   getLayerTransformStyle,
   getOverlayLayersAt,
   getOverlayVideoSpans,
@@ -92,6 +93,7 @@ export function TimelineLayers({
             muted
             style={{
               transform: getLayerTransformStyle(getClipTransform(clip), frame),
+              opacity: getLayerOpacity(getClipTransform(clip)),
               zIndex: layer?.trackIndex ?? 0,
               visibility: visibleIds.has(span.id) ? 'visible' : 'hidden',
             }}
@@ -118,7 +120,11 @@ export function TimelineLayers({
               className="timeline-layer-media"
               src={media.objectUrl}
               alt=""
-              style={{ transform: getLayerTransformStyle(transform, frame), zIndex: trackIndex }}
+              style={{
+                transform: getLayerTransformStyle(transform, frame),
+                opacity: getLayerOpacity(transform),
+                zIndex: trackIndex,
+              }}
             />
           ) : null;
         }

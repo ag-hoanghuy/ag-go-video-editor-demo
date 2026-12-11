@@ -33,18 +33,69 @@ const timeline: Timeline = {
   ],
 };
 
-function build() {
+function build(source: Timeline = timeline) {
   let counter = 0;
   const newId = () => `id-${++counter}`;
-  const materialIds = assignMaterialIds(timeline, newId);
+  const materialIds = assignMaterialIds(source, newId);
   const ctx = { draftId: 'draft', nowUs: 1, newId, mediaBytes: 100 };
 
   return {
-    content: JSON.parse(buildDraftContent(timeline, ctx, materialIds)),
-    meta: JSON.parse(buildDraftMeta(timeline, ctx, materialIds)),
+    content: JSON.parse(buildDraftContent(source, ctx, materialIds)),
+    meta: JSON.parse(buildDraftMeta(source, ctx, materialIds)),
     materialIds,
   };
 }
+
+describe('buildDraftContent với xoay, lật, độ trong suốt và màu nền', () => {
+  const styledClip = {
+    assetId: 'v',
+    startMs: 0,
+    durationMs: 2000,
+    layout: { scale: 0.5, rotation: 30, alpha: 0.4, flipHorizontal: true },
+  };
+  const { content } = build({
+    ...timeline,
+    background: '#FF8000',
+    tracks: [
+      { kind: 'media', clips: [styledClip, { assetId: 'v', startMs: 2000, durationMs: 1000 }] },
+      { kind: 'media', clips: [{ assetId: 'v', startMs: 0, durationMs: 1000 }] },
+    ],
+  });
+  const [mainTrack, overlayTrack] = content.tracks;
+  const canvasIds = new Set(content.materials.canvases.map((canvas: { id: string }) => canvas.id));
+
+  it('ghi xoay, lật, độ trong suốt vào clip như CapCut tự lưu', () => {
+    expect(mainTrack.segments[0].clip).toEqual({
+      alpha: 0.4,
+      flip: { horizontal: true, vertical: false },
+      rotation: 30,
+      scale: { x: 0.5, y: 0.5 },
+      transform: { x: 0, y: 0 },
+    });
+    expect(mainTrack.segments[1].clip).toMatchObject({
+      alpha: 1,
+      flip: { horizontal: false, vertical: false },
+      rotation: 0,
+    });
+  });
+
+  it('mỗi clip track chính tham chiếu một nền canvas_color #rrggbbaa, track phủ thì không', () => {
+    expect(content.materials.canvases).toEqual([
+      expect.objectContaining({ type: 'canvas_color', color: '#ff8000ff', blur: 0, image: '' }),
+      expect.objectContaining({ type: 'canvas_color', color: '#ff8000ff', blur: 0, image: '' }),
+    ]);
+    for (const segment of mainTrack.segments) {
+      expect(segment.extra_material_refs.filter((id: string) => canvasIds.has(id))).toHaveLength(1);
+    }
+    expect(
+      overlayTrack.segments[0].extra_material_refs.some((id: string) => canvasIds.has(id)),
+    ).toBe(false);
+  });
+
+  it('không có màu nền thì không tạo material canvas', () => {
+    expect(build().content.materials.canvases).toEqual([]);
+  });
+});
 
 describe('buildDraftContent với âm thanh', () => {
   const { content, meta, materialIds } = build();

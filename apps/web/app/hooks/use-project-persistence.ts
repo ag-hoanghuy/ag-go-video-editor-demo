@@ -26,8 +26,14 @@ type PersistencePhase = 'loading' | 'idle' | 'saving' | 'error' | 'conflict' | '
 interface UseProjectPersistenceOptions {
   tracks: readonly TimelineTrack[];
   canvas: ProjectCanvas;
+  background: string;
   mediaItems: readonly LocalMediaItem[];
-  onProjectLoaded: (tracks: TimelineTrack[], canvas: ProjectCanvas, projectId: string) => void;
+  onProjectLoaded: (
+    tracks: TimelineTrack[],
+    canvas: ProjectCanvas,
+    background: string,
+    projectId: string,
+  ) => void;
 }
 
 const projectQueryParameter = 'project';
@@ -89,6 +95,7 @@ async function openInitialProject(signal: AbortSignal): Promise<ProjectResponse>
 export function useProjectPersistence({
   tracks,
   canvas,
+  background,
   mediaItems,
   onProjectLoaded,
 }: UseProjectPersistenceOptions) {
@@ -101,8 +108,8 @@ export function useProjectPersistence({
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const isLeavingRef = useRef(false);
   const projectTimeline = useMemo(
-    () => toProjectTimeline(tracks, mediaItems, canvas),
-    [canvas, tracks, mediaItems],
+    () => toProjectTimeline(tracks, mediaItems, canvas, background),
+    [background, canvas, tracks, mediaItems],
   );
   const currentKey = projectTimeline ? getProjectSaveKey(projectName, projectTimeline) : null;
   const isDirty = savedKey !== null && currentKey !== savedKey;
@@ -115,7 +122,7 @@ export function useProjectPersistence({
     setSavedAt(new Date(loaded.updatedAt));
     setPhase('idle');
     const opened = fromProjectTimeline(loaded.timeline);
-    onProjectLoaded(opened.tracks, opened.canvas, loaded.id);
+    onProjectLoaded(opened.tracks, opened.canvas, opened.background, loaded.id);
   });
 
   const showUnavailable = useEffectEvent((error: unknown) => {

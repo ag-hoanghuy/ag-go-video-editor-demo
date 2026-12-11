@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TimelineClip } from './timeline';
 import {
   fromCanvasPixels,
+  getLayerOpacity,
   getLayerTransformStyle,
   getMediaLayerBox,
   getAudioSpans,
@@ -122,6 +123,18 @@ describe('quy đổi vị trí và kích thước', () => {
     expect(getLayerTransformStyle({ scale: 0.5, x: 0.5, y: 0.5 }, frame)).toBe(
       'translate(400px, -225px) scale(0.5)',
     );
+  });
+
+  it('xoay quanh tâm, lật bằng scale âm, độ trong suốt kẹp 0..1', () => {
+    expect(
+      getLayerTransformStyle({ scale: 0.5, x: 0, y: 0, rotation: 30, flipX: true }, frame),
+    ).toBe('translate(0px, 0px) rotate(30deg) scale(-0.5, 0.5)');
+    expect(getLayerTransformStyle({ scale: 1, x: 0, y: 0, flipX: true, flipY: true }, frame)).toBe(
+      'translate(0px, 0px) scale(-1)',
+    );
+    expect(getLayerOpacity({ scale: 1, x: 0, y: 0 })).toBe(1);
+    expect(getLayerOpacity({ scale: 1, x: 0, y: 0, opacity: 0.4 })).toBe(0.4);
+    expect(getLayerOpacity({ scale: 1, x: 0, y: 0, opacity: 3 })).toBe(1);
   });
 
   it('đổi qua lại giữa toạ độ chuẩn hoá và pixel của khung dự án', () => {

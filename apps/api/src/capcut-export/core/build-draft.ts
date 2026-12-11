@@ -99,6 +99,22 @@ function speedMaterial(id: string) {
   return { id, type: 'speed', speed: 1, mode: 0, curve_speed: null };
 }
 
+// Cấu trúc theo dự án CapCut 9.9.0.4252 tự lưu khi chọn Canvas > Color; màu ghi dạng #rrggbbaa.
+function canvasColorMaterial(id: string, background: string) {
+  return {
+    id,
+    type: 'canvas_color',
+    color: `${background.toLowerCase()}ff`,
+    blur: 0,
+    image: '',
+    album_image: '',
+    image_id: '',
+    image_name: '',
+    source_platform: 0,
+    team_id: '',
+  };
+}
+
 // Cấu trúc theo dự án CapCut 9.9.0.4252 tự lưu khi chỉnh fade (đơn vị micro-giây).
 function audioFadeMaterial(id: string, fadeInMs: number, fadeOutMs: number) {
   return {
@@ -232,9 +248,9 @@ function segmentCommon(
     common_keyframes: [],
     keyframe_refs: [],
     clip: {
-      alpha: 1,
-      flip: { horizontal: false, vertical: false },
-      rotation: 0,
+      alpha: layout.alpha ?? 1,
+      flip: { horizontal: layout.flipHorizontal ?? false, vertical: layout.flipVertical ?? false },
+      rotation: layout.rotation ?? 0,
       scale: { x: scale, y: scale },
       transform: { x: layout.x ?? 0, y: layout.y ?? 0 },
     },
@@ -272,10 +288,12 @@ export function buildDraftContent(
   const audioFades: unknown[] = [];
   const speeds: unknown[] = [];
   const texts: unknown[] = [];
+  const canvases: unknown[] = [];
   const materials = {
     ...emptyMaterials(),
     audio_fades: audioFades,
     audios,
+    canvases,
     videos,
     speeds,
     texts,
@@ -314,6 +332,15 @@ export function buildDraftContent(
           clip.layout ?? {},
           renderIndex,
         );
+        /*
+         * CapCut chỉ vẽ nền canvas sau clip của track chính (track video đầu tiên), mỗi clip giữ một
+         * material nền riêng như khi bấm "Apply to all".
+         */
+        if (timeline.background && track.kind === 'media' && renderIndex === 0) {
+          const canvas = canvasColorMaterial(ctx.newId(), timeline.background);
+          materials.canvases.push(canvas);
+          segment.extra_material_refs.push(canvas.id);
+        }
         const fadeInMs = clip.fadeInMs ?? 0;
         const fadeOutMs = clip.fadeOutMs ?? 0;
         if (fadeInMs > 0 || fadeOutMs > 0) {

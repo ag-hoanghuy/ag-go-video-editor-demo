@@ -53,6 +53,8 @@ export interface RenderTrack {
 
 export interface RenderPlan {
   canvas: ProjectCanvas;
+  // Màu nền '#RRGGBB' ở chỗ không có lớp hình nào phủ.
+  background: string;
   fps: number;
   durationSeconds: number;
   assetIds: string[];
@@ -62,6 +64,7 @@ export interface RenderPlan {
 
 export const renderFps = 30;
 const defaultCanvas: ProjectCanvas = { width: 1920, height: 1080 };
+const defaultBackground = '#000000';
 const identityTransform: ProjectClipTransform = { scale: 1, x: 0, y: 0 };
 // Clip ngắn hơn một khung hình không hiện được nên bỏ qua.
 const minimumLayerDuration = 1 / renderFps;
@@ -150,6 +153,7 @@ export function toRenderPlan(
 
   return {
     canvas: scaleRenderCanvas(timeline.canvas ?? defaultCanvas, maxShortSide),
+    background: timeline.background ?? defaultBackground,
     fps: renderFps,
     durationSeconds,
     assetIds: [...assetIds],
