@@ -1370,6 +1370,7 @@ export function LocalVideoEditor() {
           }
         : {
             transform: {
+              ...start.transform,
               x: change.x,
               y: change.y,
               scale: Math.min(20, Math.max(0.05, start.transform.scale * change.scaleFactor)),

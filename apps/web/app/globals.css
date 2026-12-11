@@ -899,6 +899,12 @@ video:focus-visible,
   background: #000000;
 }
 
+/* Phần thừa quanh clip track chính để lộ màu nền dự án, như bản xuất. */
+.preview-canvas-timeline .local-video-player,
+.preview-canvas-timeline .local-image-preview {
+  background: transparent;
+}
+
 .timeline-layers {
   position: absolute;
   inset: 0;
